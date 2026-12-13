@@ -544,9 +544,7 @@ fn rows(page: Page, s: &AppState) -> Vec<Row> {
                 )
                 .hint(match s.provider {
                     Provider::Codex => None,
-                    Provider::Claude => {
-                        info("Claude Code is checked at most every 5 minutes.")
-                    }
+                    Provider::Claude => info("Claude Code is checked at most every 5 minutes."),
                 }),
                 check(
                     strings.adaptive_refresh,

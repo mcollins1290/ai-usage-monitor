@@ -310,7 +310,12 @@ mod tests {
         assert_eq!(poll(&mut codex, Ok(reading(9_000))), MINUTE);
         assert_eq!(poll(&mut claude, Ok(reading(9_000))), 5 * MINUTE);
         assert_eq!(poll(&mut claude, Ok(reading(2))), MINUTE);
-        claude.reconfigure(MINUTE, false, now, SystemTime::now() + Duration::from_secs(60));
+        claude.reconfigure(
+            MINUTE,
+            false,
+            now,
+            SystemTime::now() + Duration::from_secs(60),
+        );
         assert_eq!(claude.service.interval_ms, 5 * MINUTE);
     }
 
