@@ -7,7 +7,7 @@ development baseline, not a release record.
 
 - Local path: `<repository-root>`
 - Branch: `feature/codex-only-hardening`
-- Fork remote (`origin`): `https://github.com/mcollins1290/codex-usage-monitor-hardened.git`
+- Fork remote (`origin`): `https://github.com/mcollins1290/ai-usage-monitor.git`
 - Upstream remote: `https://github.com/upstream-ray/codex-usage-monitor.git`
 - Reviewed upstream starting commit:
   `0f17e4a40945e949a9b83bbd58f3da1323c6ff41`

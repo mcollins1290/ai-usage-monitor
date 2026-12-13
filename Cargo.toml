@@ -4,8 +4,8 @@ version = "1.11.0"
 edition = "2021"
 license = "MIT"
 description = "AI Usage Monitor"
-homepage = "https://github.com/mcollins1290/codex-usage-monitor-hardened"
-repository = "https://github.com/mcollins1290/codex-usage-monitor-hardened"
+homepage = "https://github.com/mcollins1290/ai-usage-monitor"
+repository = "https://github.com/mcollins1290/ai-usage-monitor"
 
 [package.metadata.winres]
 CompanyName = "Ray"

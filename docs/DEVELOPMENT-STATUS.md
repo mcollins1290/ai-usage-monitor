@@ -12,7 +12,7 @@ Deliver a lightweight Windows taskbar monitor showing Codex subscription five-ho
 - Active branch: `feature/security-remediation`
 - Preserved handover: `168885d0b8616989834e83d38d5899737600776a`
 - Current local candidate: `6b6129cf055e1ffd0f24ac1f65a1bd5dda062148`
-- [Windows CI run 45932899764](https://github.com/mcollins1290/codex-usage-monitor-hardened/actions/runs/45932899764): success; formatting, locked dependency tests and optimized build passed.
+- [Windows CI run 45932899764](https://github.com/mcollins1290/ai-usage-monitor/actions/runs/45932899764): success; formatting, locked dependency tests and optimized build passed.
 - Tests: 86 passed, 0 failed, 4 ignored (two child fixtures invoked by parent tests).
 - Local release build: passed with no compiler warnings.
 - Native child containment, descendant rejection, forced shutdown, compatibility, isolated profile and negative version-probe tests passed. Schema 2 now binds evidence to the executable path as well as version/hash/policy; tests pending CI. No version probe or approval action is exposed to users yet.
@@ -92,10 +92,10 @@ Continue without intermediate automatic CI; restore full CI at final verificatio
 
 ## Links
 
-- [Active branch](https://github.com/mcollins1290/codex-usage-monitor-hardened/tree/feature/security-remediation)
-- [Commit history](https://github.com/mcollins1290/codex-usage-monitor-hardened/commits/feature/security-remediation/)
-- [CI runs](https://github.com/mcollins1290/codex-usage-monitor-hardened/actions)
-- [Changes since handover](https://github.com/mcollins1290/codex-usage-monitor-hardened/compare/168885d0b8616989834e83d38d5899737600776a...feature/security-remediation)
+- [Active branch](https://github.com/mcollins1290/ai-usage-monitor/tree/feature/security-remediation)
+- [Commit history](https://github.com/mcollins1290/ai-usage-monitor/commits/feature/security-remediation/)
+- [CI runs](https://github.com/mcollins1290/ai-usage-monitor/actions)
+- [Changes since handover](https://github.com/mcollins1290/ai-usage-monitor/compare/168885d0b8616989834e83d38d5899737600776a...feature/security-remediation)
 
 ### Credential monitoring cleanup
 
