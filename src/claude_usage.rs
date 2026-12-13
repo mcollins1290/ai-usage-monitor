@@ -85,15 +85,19 @@ pub fn read_usage() -> Result<UsageData, AppServerError> {
 
 /// Nothing else is inherited, so stray ANTHROPIC_* or CLAUDE_CODE_* variables
 /// cannot redirect the request or change which account is used.
+///
+/// Do not set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: it stops the client
+/// from completing the usage request, leaving only its saved copy.
 fn environment() -> Result<Vec<u16>, AppServerError> {
     let inherit = std::env::var_os;
     let fixed = |value: &str| Some(OsString::from(value));
     // Alphabetical, case-insensitive order as required by CreateProcessW.
     app_server::encode_environment([
         ("APPDATA", inherit("APPDATA")),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", fixed("1")),
         ("CLAUDE_CONFIG_DIR", inherit("CLAUDE_CONFIG_DIR")),
         ("DISABLE_AUTOUPDATER", fixed("1")),
+        ("DISABLE_ERROR_REPORTING", fixed("1")),
+        ("DISABLE_TELEMETRY", fixed("1")),
         ("LOCALAPPDATA", inherit("LOCALAPPDATA")),
         ("SystemRoot", inherit("SystemRoot")),
         ("TEMP", inherit("TEMP")),
@@ -279,6 +283,8 @@ struct UsageResponse {
 struct RateLimits {
     five_hour: Option<RateLimitWindow>,
     seven_day: Option<RateLimitWindow>,
+    /// Only its presence matters, see `usage_data`.
+    limits: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,6 +300,11 @@ fn usage_data(response: UsageResponse, now: SystemTime) -> Result<UsageData, App
     }
     // Available but absent means the client could not fetch them this time.
     let limits = response.rate_limits.ok_or(AppServerError::ProtocolError)?;
+    // When its request fails the client answers from a saved copy of unknown
+    // age. It drops `limits` from those answers, which is the only sign.
+    if limits.limits.is_none() {
+        return Err(AppServerError::ProtocolError);
+    }
     Ok(UsageData {
         session: window(limits.five_hour, now)?,
         weekly: window(limits.seven_day, now)?,
@@ -484,7 +495,7 @@ mod tests {
             "rate_limits": {
                 "five_hour": {"utilization": 2, "resets_at": "2026-12-13T18:20:00+00:00"},
                 "seven_day": {"utilization": 36.7, "resets_at": "2026-12-15T15:00:00+00:00"},
-                "seven_day_opus": null
+                "seven_day_opus": null, "limits": [{"kind": "session", "percent": 2}]
             }
         }))
         .unwrap();
@@ -501,7 +512,7 @@ mod tests {
         let data = read(serde_json::json!({
             "rate_limits_available": true,
             "rate_limits": {
-                "five_hour": null,
+                "five_hour": null, "limits": [],
                 "seven_day": {"utilization": 120, "resets_at": "2020-01-01T00:00:00Z"}
             }
         }))
@@ -528,11 +539,33 @@ mod tests {
         ] {
             assert_eq!(
                 error(serde_json::json!({
-                    "rate_limits_available": true, "rate_limits": {"five_hour": window}
+                    "rate_limits_available": true,
+                    "rate_limits": {"five_hour": window, "limits": []}
                 })),
                 AppServerError::InvalidQuota
             );
         }
+    }
+
+    #[test]
+    fn saved_figures_are_not_reported_as_a_fresh_reading() {
+        let windows = serde_json::json!({
+            "five_hour": {"utilization": 2, "resets_at": null},
+            "seven_day": {"utilization": 37, "resets_at": null}
+        });
+        assert_eq!(
+            read(serde_json::json!({"rate_limits_available": true, "rate_limits": windows}))
+                .unwrap_err(),
+            AppServerError::ProtocolError
+        );
+    }
+
+    #[test]
+    fn the_environment_leaves_the_usage_request_enabled() {
+        let block = String::from_utf16(&environment().unwrap()).unwrap();
+        assert!(block.contains("DISABLE_AUTOUPDATER=1\0"));
+        assert!(block.contains("DISABLE_TELEMETRY=1\0"));
+        assert!(!block.contains("NONESSENTIAL_TRAFFIC"));
     }
 
     #[test]
