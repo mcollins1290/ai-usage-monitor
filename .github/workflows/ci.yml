@@ -1,8 +1,9 @@
 name: Windows build and tests
 
 on:
-  # Temporarily manual-only during development; restore automatic triggers
-  # before final acceptance and merging.
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
