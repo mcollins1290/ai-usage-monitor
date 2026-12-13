@@ -4213,7 +4213,9 @@ mod tests {
             {
                 assert_eq!(remaining_bar_color(remaining, dark).to_colorref(), expected);
                 assert_eq!(
-                    appearance.bar_color(100.0 - remaining, dark).to_colorref(),
+                    appearance
+                        .bar_color(Provider::Codex, 100.0 - remaining, dark)
+                        .to_colorref(),
                     expected
                 );
             }
