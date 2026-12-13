@@ -269,10 +269,10 @@ const RELAUNCH_THROTTLE_SECS: u64 = 10;
 const RELAUNCH_BACKOFF_SECS: u64 = 30;
 /// Environment flag set on a relaunched child so it waits for the previous
 /// instance's single-instance mutex instead of exiting immediately.
-const ENV_RELAUNCH: &str = "CODEX_USAGE_RELAUNCH";
+const ENV_RELAUNCH: &str = "AI_USAGE_RELAUNCH";
 /// Unix timestamp (seconds) of the relaunch that spawned this process, passed to
 /// the child so it can detect a relaunch storm.
-const ENV_LAST_RELAUNCH_UNIX: &str = "CODEX_USAGE_LAST_RELAUNCH_UNIX";
+const ENV_LAST_RELAUNCH_UNIX: &str = "AI_USAGE_LAST_RELAUNCH_UNIX";
 
 /// Relaunch the widget as a fresh process after explorer.exe has restarted.
 ///
@@ -414,7 +414,7 @@ fn lock_state() -> MutexGuard<'static, Option<AppState>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-const SETTINGS_DIR: &str = "CodexUsageHardened";
+const SETTINGS_DIR: &str = "AIUsageMonitor";
 
 fn appdata_path(directory: &str) -> PathBuf {
     dirs::config_dir()
@@ -956,13 +956,8 @@ fn tray_icon_data_from_state() -> Option<tray_icon::TrayIconData> {
         }
         Some(s) => {
             let strings = s.language.strings();
-            let tooltip = match s.provider {
-                Provider::Codex if s.show_codex => strings.codex_window_title,
-                Provider::Codex => strings.window_title,
-                Provider::Claude => Provider::Claude.name(),
-            };
             Some(tray_icon::TrayIconData {
-                tooltip: tooltip.to_string(),
+                tooltip: strings.window_title.to_string(),
             })
         }
         None => None,
@@ -1463,7 +1458,7 @@ fn update_language_change() -> bool {
 }
 
 const STARTUP_REGISTRY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const STARTUP_REGISTRY_KEY: &str = "CodexUsageHardened";
+const STARTUP_REGISTRY_KEY: &str = "AIUsageMonitor";
 const STARTUP_APPROVAL_PATH: PCWSTR =
     w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 static STARTUP_WRITE_FAILED: AtomicBool = AtomicBool::new(false);
@@ -1922,7 +1917,7 @@ pub fn run() {
     // Exception: when relaunched after an explorer restart (ENV_RELAUNCH set),
     // wait for the previous instance to release the mutex, then take over.
     let is_relaunch = std::env::var(ENV_RELAUNCH).is_ok();
-    let mutex_name = native_interop::wide_str("Global\\CodexUsageHardened");
+    let mutex_name = native_interop::wide_str("Global\\AIUsageMonitor");
     let _mutex = unsafe {
         let handle = CreateMutexW(None, true, PCWSTR::from_raw(mutex_name.as_ptr()));
         match handle {
@@ -1954,7 +1949,7 @@ pub fn run() {
         }
     };
 
-    let class_name = native_interop::wide_str("CodexUsageHardened");
+    let class_name = native_interop::wide_str("AIUsageMonitor");
 
     unsafe {
         let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap();
@@ -4378,7 +4373,7 @@ mod tests {
             std::process::id(),
             now_unix_secs()
         ));
-        let current = base.join("CodexUsageHardened").join("settings.json");
+        let current = base.join("AIUsageMonitor").join("settings.json");
         let upstream = base.join("CodexUsage").join("settings.json");
         std::fs::create_dir_all(upstream.parent().unwrap()).unwrap();
         std::fs::write(&upstream, test_settings_json("zh-CN")).unwrap();
@@ -4458,10 +4453,10 @@ mod tests {
 
     #[test]
     fn startup_recognizes_quoted_commands_and_legacy_unquoted_paths() {
-        let path = r"C:\Program Files\Codex Usage\codex-usage.exe";
+        let path = r"C:\Program Files\AI Usage Monitor\ai-usage-monitor.exe";
         assert!(startup_command_matches(&format!("\"{path}\""), path));
         assert!(startup_command_matches(path, path));
-        assert!(!startup_command_matches(r"C:\Other\codex-usage.exe", path));
+        assert!(!startup_command_matches(r"C:\Other\ai-usage-monitor.exe", path));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RETURN, VK_SPACE, VK_UP,
 };
 
-const POPUP_CLASS: PCWSTR = w!("CodexUsageSettingsDropdown");
+const POPUP_CLASS: PCWSTR = w!("AIUsageMonitorSettingsDropdown");
 const ANIM_TIMER: usize = 1;
 const ANIM_DURATION: Duration = Duration::from_millis(120);
 const ITEM_HEIGHT: i32 = 34;

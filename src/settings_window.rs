@@ -33,9 +33,9 @@ mod dropdown;
 mod raster;
 use raster::opaque;
 
-const CLASS: PCWSTR = w!("CodexUsageHardenedSettings");
-const CONTENT_CLASS: PCWSTR = w!("CodexUsageHardenedSettingsContent");
-const OVERLAY_CLASS: PCWSTR = w!("CodexUsageHardenedSettingsTransition");
+const CLASS: PCWSTR = w!("AIUsageMonitorSettings");
+const CONTENT_CLASS: PCWSTR = w!("AIUsageMonitorSettingsContent");
+const OVERLAY_CLASS: PCWSTR = w!("AIUsageMonitorSettingsTransition");
 const NAV: u16 = 990;
 const FIRST_FIELD: u16 = 1000;
 const FIELDS_PER_ROW: u16 = 4;
@@ -913,7 +913,7 @@ fn colorref(color: u32) -> COLORREF {
 
 fn effective_preference(preference: SettingsTheme) -> SettingsTheme {
     if cfg!(debug_assertions) && preference == SettingsTheme::System {
-        match std::env::var("CODEX_USAGE_SETTINGS_THEME").as_deref() {
+        match std::env::var("AI_USAGE_SETTINGS_THEME").as_deref() {
             Ok(theme) if theme.eq_ignore_ascii_case("dark") => return SettingsTheme::Dark,
             Ok(theme) if theme.eq_ignore_ascii_case("light") => return SettingsTheme::Light,
             _ => {}
@@ -2394,7 +2394,7 @@ impl Panel {
             }
             set_text(
                 self.hwnd,
-                &format!("Codex Usage — {}", language.strings().settings),
+                &format!("AI Usage Monitor — {}", language.strings().settings),
             );
             let _ = SendMessageW(self.nav, LB_RESETCONTENT, WPARAM(0), LPARAM(0));
             for title in page_titles(language) {
@@ -3647,7 +3647,7 @@ impl Panel {
             dc,
             self.fonts.caption_title,
             title_color,
-            "Codex Usage",
+            "AI Usage Monitor",
             RECT {
                 left: self.px(46),
                 top: 0,
@@ -4601,7 +4601,7 @@ pub(super) unsafe fn show(widget: HWND) {
     let Ok(hwnd) = CreateWindowExW(
         WINDOW_EX_STYLE(0),
         CLASS,
-        w!("Codex Usage"),
+        w!("AI Usage Monitor"),
         window_style(),
         x,
         y,
@@ -5558,7 +5558,7 @@ mod tests {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 CLASS,
-                w!("Codex Usage"),
+                w!("AI Usage Monitor"),
                 window_style(),
                 -2000,
                 -2000,

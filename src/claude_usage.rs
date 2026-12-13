@@ -69,7 +69,7 @@ pub fn read_usage() -> Result<UsageData, AppServerError> {
     verify_publisher(&locked, &executable)?;
     let workdir = dirs::config_dir()
         .ok_or(AppServerError::LaunchFailed)?
-        .join("CodexUsageHardened")
+        .join("AIUsageMonitor")
         .join("claude-work");
     std::fs::create_dir_all(&workdir).map_err(|_| AppServerError::LaunchFailed)?;
     app_server::run_contained(

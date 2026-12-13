@@ -211,7 +211,6 @@ pub struct Strings {
     pub claude_token_expired_body: &'static str,
     pub codex_token_expired_title: &'static str,
     pub codex_token_expired_body: &'static str,
-    pub codex_window_title: &'static str,
     // Settings window
     pub display_label: &'static str,
     pub start_with_windows_hint: &'static str,

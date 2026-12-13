@@ -1,7 +1,7 @@
 use super::Strings;
 
 pub(super) const STRINGS: Strings = Strings {
-    window_title: "Codex Usage",
+    window_title: "AI Usage Monitor",
     refresh: "更新",
     update_frequency: "更新間隔",
     one_minute: "1分",
@@ -38,7 +38,6 @@ pub(super) const STRINGS: Strings = Strings {
     claude_token_expired_body: "ターミナルで 'claude' を実行し、'/login' を使って案内に従ってください。その後、このアプリを更新するか再起動してください。",
     codex_token_expired_title: "Codex 認証エラー",
     codex_token_expired_body: "ターミナルで 'codex' を実行し、サインインの案内に従ってください。その後、このアプリを更新または再起動してください。",
-    codex_window_title: "Codex 使用量モニター",
     second_suffix: "秒",
     // Settings window
     display_label: "ディスプレイ",

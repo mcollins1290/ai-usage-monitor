@@ -1,18 +1,18 @@
 [package]
-name = "codex-usage-hardened"
+name = "ai-usage-monitor"
 version = "1.11.0"
 edition = "2021"
 license = "MIT"
-description = "Codex Usage Hardened"
+description = "AI Usage Monitor"
 homepage = "https://github.com/mcollins1290/codex-usage-monitor-hardened"
 repository = "https://github.com/mcollins1290/codex-usage-monitor-hardened"
 
 [package.metadata.winres]
 CompanyName = "Ray"
-ProductName = "Codex Usage Hardened"
-FileDescription = "Lightweight Codex usage monitor for Windows"
-OriginalFilename = "codex-usage-hardened.exe"
-InternalName = "CodexUsageHardened"
+ProductName = "AI Usage Monitor"
+FileDescription = "Codex and Claude Code usage monitor for the Windows taskbar"
+OriginalFilename = "ai-usage-monitor.exe"
+InternalName = "AIUsageMonitor"
 Comments = "Derived from Claude Code Usage Monitor under the MIT License"
 LegalCopyright = "Original copyright (C) 2026 Code Zeno Pty Ltd; modifications (C) 2026 Ray"
 

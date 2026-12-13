@@ -2,7 +2,7 @@
 
 Open **Settings → Appearance** (Simplified Chinese: **设置 → 外观**) to customize the taskbar widget with a live preview at the top of the page. Every change applies and saves immediately.
 
-![Codex Usage Appearance settings page with live preview](../.github/settings-appearance.png)
+![AI Usage Monitor Appearance settings page with live preview](../.github/settings-appearance.png)
 
 ## Widget style options
 
@@ -36,7 +36,7 @@ For a compact Codex display, combine **Battery** style + **Inside battery** perc
 
 ## Persistence & legacy migration
 
-All options are stored under the `appearance` object in `%APPDATA%\CodexUsage\settings.json`. Older settings migrate automatically without losing unrelated preferences:
+All options are stored under the `appearance` object in `%APPDATA%\AIUsageMonitor\settings.json`. Older settings migrate automatically without losing unrelated preferences:
 
 - `bar_style: "classic_segmented"` maps to `"segmented"`.
 - `bar_thickness: "standard"` maps to `"medium"`, and `"slim"` maps to `"thin"`.

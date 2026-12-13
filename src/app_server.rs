@@ -693,7 +693,7 @@ pub fn read_rate_limits(identity: &ApprovedExecutable) -> Result<UsageData, AppS
     }
     let workdir = dirs::config_dir()
         .ok_or(AppServerError::LaunchFailed)?
-        .join("CodexUsageHardened")
+        .join("AIUsageMonitor")
         .join("app-server-work");
     std::fs::create_dir_all(&workdir).map_err(|_| AppServerError::LaunchFailed)?;
     run_contained(
@@ -788,7 +788,7 @@ fn exchange(
         writer,
         serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"clientInfo": {"name": "codex-usage-monitor-hardened",
+            "params": {"clientInfo": {"name": "ai-usage-monitor",
             "version": env!("CARGO_PKG_VERSION")}, "capabilities": {}}
         }),
     )?;

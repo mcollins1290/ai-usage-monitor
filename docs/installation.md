@@ -5,8 +5,8 @@ not enable startup until completing personal acceptance.
 
 ## Install
 
-1. Copy `target/release/codex-usage-hardened.exe` to a user-owned folder such
-   as `%LOCALAPPDATA%\CodexUsageHardened\`.
+1. Copy `target/release/ai-usage-monitor.exe` to a user-owned folder such
+   as `%LOCALAPPDATA%\AIUsageMonitor\`.
 2. Launch it manually once.
 3. In Settings, import the private approval evidence file at
    `%LOCALAPPDATA%\CodexUsageMonitor\approval-evidence-0.172.0.json`, review
@@ -34,7 +34,7 @@ evidence; independently verify the new official executable first.
 1. Exit the monitor.
 2. Disable Windows startup if it was enabled.
 3. Revoke approval in Settings.
-4. Delete the executable and `%APPDATA%\CodexUsageHardened\` settings if
+4. Delete the executable and `%APPDATA%\AIUsageMonitor\` settings if
    desired. No upstream Codex settings are migrated or removed.
 
 To roll back, revoke approval, delete the monitor executable, and restore a
