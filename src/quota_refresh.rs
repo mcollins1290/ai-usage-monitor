@@ -118,6 +118,17 @@ pub fn retry_interval_ms(base: u32, retries: u32) -> u32 {
         .min(base)
 }
 
+/// Wait longer after each refused request, so retries cannot keep the provider's
+/// limit in force. The official client also waits five minutes after a 429.
+pub fn unavailable_interval_ms(base: u32, retries: u32) -> u32 {
+    const FIRST_MS: u32 = 300_000;
+    const MAX_MS: u32 = 3_600_000;
+    FIRST_MS
+        .saturating_mul(1 << retries.saturating_sub(1).min(4))
+        .min(MAX_MS)
+        .max(base)
+}
+
 #[derive(Default)]
 pub struct History {
     pub last_success: Option<SystemTime>,

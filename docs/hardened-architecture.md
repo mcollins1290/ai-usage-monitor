@@ -40,7 +40,12 @@ environment. Safe mode, no setting sources, no tools and strict MCP
 configuration disable hooks, plugins, MCP servers and CLAUDE.md. Its updater,
 telemetry and error reporting are off. The broader nonessential-traffic switch
 must stay unset because it also blocks the usage request. If that request fails,
-the client answers from a saved copy; the monitor rejects those answers. `get_usage` is documented by the client as
+the client answers from a saved copy; the monitor rejects those answers.
+
+Anthropic answers 429 when usage is requested too often, and other Claude apps
+on the same account may draw on the same allowance. Claude Code is therefore
+polled at most every five minutes, and refused requests back off from five
+minutes to one hour. `get_usage` is documented by the client as
 experimental; an unrecognized reply is reported as an error, never as a quota.
 
 ## Executable identity

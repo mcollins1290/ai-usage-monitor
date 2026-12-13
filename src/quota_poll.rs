@@ -162,6 +162,8 @@ impl Monitor {
         base: u32,
         adaptive: bool,
     ) -> Completion {
+        let provider = self.provider;
+        let base = base.max(provider.min_interval_ms());
         let s = &mut self.service;
         if s.in_flight != Some(job.ticket) {
             return Completion {
@@ -192,6 +194,10 @@ impl Monitor {
                 if let Some(ms) = next_reset_ms(&data, wall) {
                     s.interval_ms = s.interval_ms.min(ms);
                 }
+                if provider == Provider::Claude {
+                    // A reset about to happen must not cause a burst.
+                    s.interval_ms = s.interval_ms.max(60_000);
+                }
                 s.history.record_success(wall, s.interval_ms);
                 s.data = Some(data);
             }
@@ -202,6 +208,8 @@ impl Monitor {
                 s.auth_paused = is_auth(error);
                 s.interval_ms = if s.auth_paused {
                     base
+                } else if error == PollError::UsageUnavailable {
+                    quota_refresh::unavailable_interval_ms(base, s.retries)
                 } else {
                     quota_refresh::retry_interval_ms(base, s.retries)
                 };
@@ -221,6 +229,7 @@ impl Monitor {
     }
 
     pub fn reconfigure(&mut self, base: u32, adaptive: bool, now: Instant, wall: SystemTime) {
+        let base = base.max(self.provider.min_interval_ms());
         let s = &mut self.service;
         if s.error.is_none() {
             s.interval_ms = quota_refresh::interval_ms(base, adaptive, s.data.as_ref());
@@ -264,5 +273,58 @@ impl ServiceState {
     }
     fn generation(&self) -> u64 {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::UsageSection;
+
+    const MINUTE: u32 = 60_000;
+
+    fn poll(monitor: &mut Monitor, result: Result<UsageData, PollError>) -> u32 {
+        let now = Instant::now();
+        monitor.force(now, true);
+        let (jobs, _) = monitor.wake(now, MINUTE);
+        let attempt = Attempt::from_result(result);
+        monitor.finish(&jobs[0], attempt, now, SystemTime::now(), MINUTE, false);
+        monitor.service.interval_ms
+    }
+
+    fn reading(reset_in: u64) -> UsageData {
+        UsageData {
+            session: UsageSection::reported(
+                50.0,
+                Some(SystemTime::now() + Duration::from_secs(reset_in)),
+            ),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn claude_is_polled_less_often_than_codex() {
+        let now = Instant::now();
+        let mut codex = Monitor::new(Provider::Codex, now);
+        let mut claude = Monitor::new(Provider::Claude, now);
+        assert_eq!(poll(&mut codex, Ok(reading(9_000))), MINUTE);
+        assert_eq!(poll(&mut claude, Ok(reading(9_000))), 5 * MINUTE);
+        assert_eq!(poll(&mut claude, Ok(reading(2))), MINUTE);
+        claude.reconfigure(MINUTE, false, now, SystemTime::now() + Duration::from_secs(60));
+        assert_eq!(claude.service.interval_ms, 5 * MINUTE);
+    }
+
+    #[test]
+    fn refused_requests_back_off_until_one_succeeds() {
+        let mut claude = Monitor::new(Provider::Claude, Instant::now());
+        for minutes in [5, 10, 20, 40, 60, 60] {
+            let interval = poll(&mut claude, Err(PollError::UsageUnavailable));
+            assert_eq!(interval, minutes * MINUTE);
+        }
+        assert_eq!(poll(&mut claude, Ok(reading(9_000))), 5 * MINUTE);
+        assert_eq!(
+            poll(&mut claude, Err(PollError::UsageUnavailable)),
+            5 * MINUTE
+        );
     }
 }

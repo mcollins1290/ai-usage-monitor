@@ -2183,6 +2183,12 @@ fn update_quota_tooltips() {
                          %USERPROFILE%\\.local\\bin\\claude.exe.",
                     );
                 }
+                if service.error == Some(poller::PollError::UsageUnavailable) {
+                    text.push_str(
+                        "\nClaude Code could not get current figures. Anthropic limits how \
+                         often they can be checked, so the next try waits longer.",
+                    );
+                }
                 if let Some(usage) = service.data.as_ref().filter(|_| service.error.is_none()) {
                     for note in window_notes(usage, service.history.last_success, now, s.language) {
                         text.push('\n');
@@ -2545,7 +2551,7 @@ fn poll_error_display_label(error: poller::PollError, language: LanguageId) -> &
         }
         poller::PollError::ApprovalRequired => "!",
         poller::PollError::ExecutableChanged => "!",
-        poller::PollError::RequestFailed => {
+        poller::PollError::RequestFailed | poller::PollError::UsageUnavailable => {
             if language == LanguageId::SimplifiedChinese {
                 "错误"
             } else {

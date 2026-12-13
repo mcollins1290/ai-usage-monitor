@@ -101,6 +101,7 @@ pub enum AppServerError {
     CompatibilityRequired,
     AuthenticationRequired,
     UntrustedPublisher,
+    UsageUnavailable,
     InvalidIdentity,
     IdentityPathNotCanonical,
     ExecutableMissing,

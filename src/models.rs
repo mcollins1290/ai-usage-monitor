@@ -50,6 +50,15 @@ impl Provider {
         }
     }
 
+    /// Shortest regular polling interval. Anthropic answers 429 when usage is
+    /// requested every minute, and other Claude apps share the allowance.
+    pub fn min_interval_ms(self) -> u32 {
+        match self {
+            Self::Codex => 0,
+            Self::Claude => 300_000,
+        }
+    }
+
     /// Prefix of persisted alert records.
     pub fn key(self) -> &'static str {
         match self {

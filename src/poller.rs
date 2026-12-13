@@ -20,6 +20,8 @@ pub enum PollError {
     #[allow(dead_code)]
     ServerError,
     RequestFailed,
+    /// The official client answered but could not fetch current figures.
+    UsageUnavailable,
     ApprovalRequired,
     ExecutableChanged,
 }
@@ -110,6 +112,7 @@ pub fn app_server_error(error: app_server::AppServerError) -> PollError {
         | AppServerError::UntrustedPublisher
         | AppServerError::VersionMismatch => PollError::ExecutableChanged,
         AppServerError::AuthenticationRequired => PollError::AuthRequired,
+        AppServerError::UsageUnavailable => PollError::UsageUnavailable,
         _ => PollError::RequestFailed,
     }
 }

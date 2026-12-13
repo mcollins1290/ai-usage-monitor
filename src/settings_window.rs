@@ -541,7 +541,13 @@ fn rows(page: Page, s: &AppState) -> Vec<Row> {
                         POLL_1_HOUR => IDM_FREQ_1HOUR,
                         _ => IDM_FREQ_5MIN,
                     },
-                ),
+                )
+                .hint(match s.provider {
+                    Provider::Codex => None,
+                    Provider::Claude => {
+                        info("Claude Code is checked at most every 5 minutes.")
+                    }
+                }),
                 check(
                     strings.adaptive_refresh,
                     IDM_ADAPTIVE_REFRESH,

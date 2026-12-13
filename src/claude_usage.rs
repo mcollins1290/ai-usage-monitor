@@ -299,11 +299,13 @@ fn usage_data(response: UsageResponse, now: SystemTime) -> Result<UsageData, App
         return Err(AppServerError::AuthenticationRequired);
     }
     // Available but absent means the client could not fetch them this time.
-    let limits = response.rate_limits.ok_or(AppServerError::ProtocolError)?;
+    let limits = response
+        .rate_limits
+        .ok_or(AppServerError::UsageUnavailable)?;
     // When its request fails the client answers from a saved copy of unknown
     // age. It drops `limits` from those answers, which is the only sign.
     if limits.limits.is_none() {
-        return Err(AppServerError::ProtocolError);
+        return Err(AppServerError::UsageUnavailable);
     }
     Ok(UsageData {
         session: window(limits.five_hour, now)?,
@@ -531,7 +533,7 @@ mod tests {
         );
         assert_eq!(
             error(serde_json::json!({"rate_limits_available": true, "rate_limits": null})),
-            AppServerError::ProtocolError
+            AppServerError::UsageUnavailable
         );
         for window in [
             serde_json::json!({"utilization": -1, "resets_at": null}),
@@ -556,7 +558,7 @@ mod tests {
         assert_eq!(
             read(serde_json::json!({"rate_limits_available": true, "rate_limits": windows}))
                 .unwrap_err(),
-            AppServerError::ProtocolError
+            AppServerError::UsageUnavailable
         );
     }
 
