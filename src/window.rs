@@ -928,10 +928,7 @@ fn append_quota_alert(
             ),
         )
     };
-    alerts.push(QuotaAlert {
-        title,
-        message,
-    });
+    alerts.push(QuotaAlert { title, message });
 }
 
 fn tray_icon_data_from_state() -> Option<tray_icon::TrayIconData> {
@@ -2672,10 +2669,7 @@ fn collect_reset_alerts(
                     format!("The {window} quota is available again."),
                 )
             };
-            alerts.push(QuotaAlert {
-                title,
-                message,
-            });
+            alerts.push(QuotaAlert { title, message });
         }
     }
     changed
@@ -2719,8 +2713,7 @@ fn complete_poll(send_hwnd: SendHwnd, job: &quota_poll::Job, attempt: quota_poll
         let mut settings_changed = previous_keys != s.notified_quota_windows;
         let usage = &fresh.usage;
         if let Some(usage) = usage.as_ref() {
-            settings_changed |=
-                collect_reset_alerts(s, usage, SystemTime::now(), &mut alerts);
+            settings_changed |= collect_reset_alerts(s, usage, SystemTime::now(), &mut alerts);
         }
         s.publish_cached();
         unsafe {

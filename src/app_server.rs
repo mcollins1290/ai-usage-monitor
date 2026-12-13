@@ -291,12 +291,7 @@ impl ContainedChild {
         arguments: &str,
         isolated: Option<&Path>,
     ) -> Result<(Self, File, File, File), AppServerError> {
-        Self::launch_with_environment(
-            executable,
-            workdir,
-            arguments,
-            environment_block(isolated)?,
-        )
+        Self::launch_with_environment(executable, workdir, arguments, environment_block(isolated)?)
     }
 
     fn launch_with_environment(
