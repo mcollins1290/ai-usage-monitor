@@ -21,12 +21,6 @@ pub enum TrayAction {
     ShowContextMenu,
 }
 
-/// Identifies the Codex quota notification.
-#[derive(Clone, Copy)]
-pub enum TrayIconKind {
-    Codex,
-}
-
 pub struct TrayIconData {
     pub tooltip: String,
 }
@@ -70,7 +64,7 @@ fn load_embedded_app_icon() -> HICON {
 }
 
 /// Show a Windows balloon notification from the single application tray icon.
-pub fn notify_balloon(hwnd: HWND, _kind: TrayIconKind, title: &str, message: &str) {
+pub fn notify_balloon(hwnd: HWND, title: &str, message: &str) {
     unsafe {
         let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;

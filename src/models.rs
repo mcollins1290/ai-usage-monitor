@@ -29,7 +29,34 @@ pub struct UsageData {
 
 #[derive(Clone, Debug, Default)]
 pub struct AppUsageData {
-    pub codex: Option<UsageData>,
+    pub usage: Option<UsageData>,
+}
+
+/// The service whose quota is polled and displayed. Only one is active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    #[default]
+    Codex,
+    Claude,
+}
+
+impl Provider {
+    /// Product names are not translated.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Claude => "Claude Code",
+        }
+    }
+
+    /// Prefix of persisted alert records.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+            Self::Claude => "claude",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

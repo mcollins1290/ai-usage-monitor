@@ -499,27 +499,26 @@ fn rows(page: Page, s: &AppState) -> Vec<Row> {
             result
         }
         Page::Usage => {
-            let count = 1;
-            let codex = &s.monitor.codex;
-            let provider = |name: &str, id, monitored, error| {
-                let hint = match service_status(monitored, error, s.language) {
-                    Some(status) => Some(Hint::Warning(status.into())),
-                    None if monitored && count == 1 => info(strings.keep_one_service_hint),
-                    None => None,
-                };
-                limited_check(name, id, monitored, !monitored || count > 1).hint(hint)
-            };
             let one_window = info(strings.keep_one_quota_hint);
             vec![
                 section(strings.models),
-                provider(
-                    strings.codex_model,
-                    IDM_MODEL_CODEX,
-                    s.show_codex,
-                    codex.error,
+                choice(
+                    strings.models,
+                    &[
+                        (IDM_MODEL_CODEX, Provider::Codex.name()),
+                        (IDM_MODEL_CLAUDE, Provider::Claude.name()),
+                    ],
+                    match s.provider {
+                        Provider::Codex => IDM_MODEL_CODEX,
+                        Provider::Claude => IDM_MODEL_CLAUDE,
+                    },
+                )
+                .hint(
+                    service_status(s.show_codex, s.monitor.service.error, s.language)
+                        .map(|status| Hint::Warning(status.into())),
                 ),
                 action(
-                    "Executable approval",
+                    "Codex executable approval",
                     info("Review compatibility status. Live polling remains blocked."),
                     vec![
                         OptionItem::command("Review status", IDM_COMPATIBILITY_STATUS),
@@ -776,7 +775,7 @@ fn rows(page: Page, s: &AppState) -> Vec<Row> {
             vec![
                 section(strings.privacy_section),
                 Row::Note(Hint::Info(
-                    "Codex-only mode: authentication and network access are delegated to the approved local Codex app-server. Updates, MCP, secondary providers, and inference refresh are disabled.".into(),
+                    "Authentication and network access are delegated to the official local client of the selected service: the approved Codex app-server, or Claude Code signed by Anthropic. This app never reads credentials or sends prompts. Updates, MCP, and inference refresh are disabled.".into(),
                 )),
             ]
         }
@@ -5497,10 +5496,11 @@ mod tests {
                     quota_display_mode: QuotaDisplayMode::Remaining,
                     settings_theme: SettingsTheme::Light,
                     codex_identity: None,
-                    codex_session_percent: 25.0,
-                    codex_session_text: "75% 3h".into(),
-                    codex_weekly_percent: 40.0,
-                    codex_weekly_text: "60% 4d".into(),
+                    provider: Provider::Codex,
+                    session_percent: 25.0,
+                    session_text: "75% 3h".into(),
+                    weekly_percent: 40.0,
+                    weekly_text: "60% 4d".into(),
                     show_codex: true,
                     show_session_window: true,
                     show_weekly_window: true,
@@ -5508,10 +5508,12 @@ mod tests {
                     notified_quota_windows: BTreeSet::new(),
                     notify_on_reset: true,
                     reset_observations: Default::default(),
+                    claude_reset_observations: Default::default(),
                     data: None,
                     poll_interval_ms: POLL_15_MIN,
                     adaptive_refresh: true,
-                    monitor: codex_poll::Monitor::new(Instant::now()),
+                    monitor: new_monitors(Provider::Codex).0,
+                    parked_monitor: new_monitors(Provider::Codex).1,
                     recovery_watch: None,
                     recovery_debounce: recovery_events::Debounce::default(),
                     has_poll_result: false,

@@ -2,7 +2,8 @@
 
 ## Trust boundary
 
-The monitor is intended to render Codex quota data only. Authentication and
+The monitor renders quota data only. This section describes Codex; see below for
+Claude Code. Authentication and
 provider network access must remain inside the explicitly approved official
 Codex executable. The monitor may send exactly three stdio JSON-RPC messages:
 
@@ -12,6 +13,33 @@ Codex executable. The monitor may send exactly three stdio JSON-RPC messages:
 
 It must not read credential files, construct HTTP requests, create threads,
 start turns, invoke inference, or expose a generic JSON-RPC method interface.
+
+## Claude Code provider
+
+The user can switch the monitor between Codex and Claude Code. Only the selected
+service is polled. The same boundary applies: authentication and provider
+network access stay inside the official executable, and the monitor never reads
+credential files or sends a prompt. It writes exactly one stdio message, a
+`get_usage` control request with `skip_behaviors`, and reads the five-hour and
+seven-day windows from the reply.
+
+Trust differs from Codex by design. Claude Code updates its own executable every
+few days, so a pinned hash would fail constantly. Instead the monitor:
+
+- runs only `%USERPROFILE%\.local\bin\claude.exe`, never a PATH lookup;
+- requires a valid Authenticode signature whose certificate organization is
+  `Anthropic, PBC`, checked offline (no revocation lookup), while holding the
+  file against modification until launch;
+- rechecks whenever the file's identity, size or write time changes.
+
+This accepts any version Anthropic signs. It does not protect against a
+compromised signing key or a defective official release.
+
+The child runs in the same one-process, kill-on-close job with a fixed
+environment. Safe mode, no setting sources, no tools and strict MCP
+configuration disable hooks, plugins, MCP servers and CLAUDE.md. Its updater and
+nonessential traffic are off. `get_usage` is documented by the client as
+experimental; an unrecognized reply is reported as an error, never as a quota.
 
 ## Executable identity
 

@@ -100,6 +100,7 @@ fn stable_version(version: &str) -> bool {
 pub enum AppServerError {
     CompatibilityRequired,
     AuthenticationRequired,
+    UntrustedPublisher,
     InvalidIdentity,
     IdentityPathNotCanonical,
     ExecutableMissing,
@@ -221,7 +222,7 @@ impl Drop for AttributeList {
     }
 }
 
-fn wide(value: &std::ffi::OsStr) -> Result<Vec<u16>, AppServerError> {
+pub(crate) fn wide(value: &std::ffi::OsStr) -> Result<Vec<u16>, AppServerError> {
     let mut result: Vec<u16> = value.encode_wide().collect();
     if result.contains(&0) {
         return Err(AppServerError::InvalidIdentity);
@@ -231,26 +232,39 @@ fn wide(value: &std::ffi::OsStr) -> Result<Vec<u16>, AppServerError> {
 }
 
 fn environment_block(isolated: Option<&Path>) -> Result<Vec<u16>, AppServerError> {
-    let mut block = Vec::new();
     // Alphabetical, case-insensitive order as required by CreateProcessW.
-    for name in [
-        "APPDATA",
-        "CODEX_HOME",
-        "LOCALAPPDATA",
-        "SystemRoot",
-        "TEMP",
-        "TMP",
-        "USERPROFILE",
-        "WINDIR",
-    ] {
-        let value = match (isolated, name) {
-            (Some(root), "CODEX_HOME") => Some(root.join("codex").into_os_string()),
-            (Some(root), "APPDATA") => Some(root.join("roaming").into_os_string()),
-            (Some(root), "LOCALAPPDATA") => Some(root.join("local").into_os_string()),
-            (Some(root), "TEMP" | "TMP") => Some(root.join("temp").into_os_string()),
-            (Some(root), "USERPROFILE") => Some(root.to_path_buf().into_os_string()),
-            _ => std::env::var_os(name),
-        };
+    encode_environment(
+        [
+            "APPDATA",
+            "CODEX_HOME",
+            "LOCALAPPDATA",
+            "SystemRoot",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "WINDIR",
+        ]
+        .map(|name| {
+            let value = match (isolated, name) {
+                (Some(root), "CODEX_HOME") => Some(root.join("codex").into_os_string()),
+                (Some(root), "APPDATA") => Some(root.join("roaming").into_os_string()),
+                (Some(root), "LOCALAPPDATA") => Some(root.join("local").into_os_string()),
+                (Some(root), "TEMP" | "TMP") => Some(root.join("temp").into_os_string()),
+                (Some(root), "USERPROFILE") => Some(root.to_path_buf().into_os_string()),
+                _ => std::env::var_os(name),
+            };
+            (name, value)
+        }),
+    )
+}
+
+/// Build a complete environment block; unset variables are left out. Callers
+/// supply names in alphabetical, case-insensitive order.
+pub(crate) fn encode_environment<const N: usize>(
+    variables: [(&str, Option<std::ffi::OsString>); N],
+) -> Result<Vec<u16>, AppServerError> {
+    let mut block = Vec::new();
+    for (name, value) in variables {
         if let Some(value) = value {
             let mut entry = std::ffi::OsString::from(format!("{name}="));
             entry.push(value);
@@ -270,11 +284,26 @@ struct ContainedChild {
 }
 
 impl ContainedChild {
+    #[cfg(test)]
     fn launch(
         executable: &Path,
         workdir: &Path,
         arguments: &str,
         isolated: Option<&Path>,
+    ) -> Result<(Self, File, File, File), AppServerError> {
+        Self::launch_with_environment(
+            executable,
+            workdir,
+            arguments,
+            environment_block(isolated)?,
+        )
+    }
+
+    fn launch_with_environment(
+        executable: &Path,
+        workdir: &Path,
+        arguments: &str,
+        environment: Vec<u16>,
     ) -> Result<(Self, File, File, File), AppServerError> {
         let job = owned(launch_error(unsafe {
             CreateJobObjectW(None, PCWSTR::null())
@@ -306,7 +335,6 @@ impl ContainedChild {
         command.push(executable);
         command.push(format!("\" {arguments}"));
         let mut command = wide(&command)?;
-        let environment = environment_block(isolated)?;
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -673,8 +701,37 @@ pub fn read_rate_limits(identity: &ApprovedExecutable) -> Result<UsageData, AppS
         .join("CodexUsageHardened")
         .join("app-server-work");
     std::fs::create_dir_all(&workdir).map_err(|_| AppServerError::LaunchFailed)?;
+    run_contained(
+        &executable,
+        locked,
+        &workdir,
+        APP_SERVER_INVOCATION,
+        environment_block(None)?,
+        |stdin, rx, limit| {
+            exchange(stdin, |id, deadline| {
+                receive_response(rx, limit, id, deadline)
+            })
+        },
+    )
+    .and_then(quota_data)
+}
+
+/// Run one exchange with a verified executable inside the job object, with
+/// bounded output and cleanup. `locked` pins the verified file until launch.
+pub(crate) fn run_contained<T>(
+    executable: &Path,
+    locked: File,
+    workdir: &Path,
+    arguments: &str,
+    environment: Vec<u16>,
+    exchange: impl FnOnce(
+        &mut File,
+        &Receiver<Result<Vec<u8>, AppServerError>>,
+        &AtomicBool,
+    ) -> Result<T, AppServerError>,
+) -> Result<T, AppServerError> {
     let (mut guard, mut stdin, stdout, stderr) =
-        ContainedChild::launch(&executable, &workdir, APP_SERVER_INVOCATION, None)?;
+        ContainedChild::launch_with_environment(executable, workdir, arguments, environment)?;
 
     drop(locked);
     let (tx, rx) = sync_channel(16);
@@ -684,9 +741,7 @@ pub fn read_rate_limits(identity: &ApprovedExecutable) -> Result<UsageData, AppS
     let stderr_limit = Arc::clone(&output_limit);
     let stderr_thread = std::thread::spawn(move || drain_stderr(stderr, stderr_limit));
 
-    let result = exchange(&mut stdin, |id, deadline| {
-        receive_response(&rx, &output_limit, id, deadline)
-    });
+    let result = exchange(&mut stdin, &rx, &output_limit);
     drop(stdin);
     // Drop the receiver before cleanup: even an output flood cannot leave a
     // producer blocked on a full queue while the controller waits for it.
@@ -698,7 +753,7 @@ pub fn read_rate_limits(identity: &ApprovedExecutable) -> Result<UsageData, AppS
     if output_limit.load(Ordering::Acquire) {
         return Err(AppServerError::OutputTooLarge);
     }
-    quota_data(result?)
+    result
 }
 
 fn finish_readers(readers: [std::thread::JoinHandle<()>; 2]) -> Result<(), AppServerError> {
@@ -717,7 +772,10 @@ fn finish_readers(readers: [std::thread::JoinHandle<()>; 2]) -> Result<(), AppSe
     Ok(())
 }
 
-fn send_message(writer: &mut impl Write, message: serde_json::Value) -> Result<(), AppServerError> {
+pub(crate) fn send_message(
+    writer: &mut impl Write,
+    message: serde_json::Value,
+) -> Result<(), AppServerError> {
     let line = serde_json::to_vec(&message).map_err(|_| AppServerError::ProtocolError)?;
     writer
         .write_all(&line)
@@ -726,7 +784,7 @@ fn send_message(writer: &mut impl Write, message: serde_json::Value) -> Result<(
         .map_err(|_| AppServerError::LaunchFailed)
 }
 
-// This is the only production protocol sender. Tests exercise this exact path.
+// This is the only Codex protocol sender. Tests exercise this exact path.
 fn exchange(
     writer: &mut impl Write,
     mut receive: impl FnMut(u64, Instant) -> Result<serde_json::Value, AppServerError>,
@@ -759,6 +817,25 @@ fn exchange(
         .map_err(|_| AppServerError::InvalidMessage)
 }
 
+/// Wait for the next output line until the deadline.
+pub(crate) fn receive_line(
+    rx: &Receiver<Result<Vec<u8>, AppServerError>>,
+    limit: &AtomicBool,
+    deadline: Instant,
+) -> Result<Vec<u8>, AppServerError> {
+    if limit.load(Ordering::Acquire) {
+        return Err(AppServerError::OutputTooLarge);
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(AppServerError::Timeout);
+    }
+    rx.recv_timeout(remaining).map_err(|error| match error {
+        std::sync::mpsc::RecvTimeoutError::Timeout => AppServerError::Timeout,
+        std::sync::mpsc::RecvTimeoutError::Disconnected => AppServerError::LaunchFailed,
+    })?
+}
+
 fn receive_response(
     rx: &Receiver<Result<Vec<u8>, AppServerError>>,
     limit: &AtomicBool,
@@ -766,17 +843,7 @@ fn receive_response(
     deadline: Instant,
 ) -> Result<serde_json::Value, AppServerError> {
     loop {
-        if limit.load(Ordering::Acquire) {
-            return Err(AppServerError::OutputTooLarge);
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(AppServerError::Timeout);
-        }
-        let line = rx.recv_timeout(remaining).map_err(|error| match error {
-            std::sync::mpsc::RecvTimeoutError::Timeout => AppServerError::Timeout,
-            std::sync::mpsc::RecvTimeoutError::Disconnected => AppServerError::LaunchFailed,
-        })??;
+        let line = receive_line(rx, limit, deadline)?;
         let envelope: serde_json::Value =
             serde_json::from_slice(&line).map_err(|_| AppServerError::InvalidMessage)?;
         let object = envelope.as_object().ok_or(AppServerError::InvalidMessage)?;

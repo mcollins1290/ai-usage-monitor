@@ -18,17 +18,17 @@ use windows::Win32::UI::Shell::{ExtractIconExW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app_server::ApprovedExecutable;
-use crate::codex_colors::{codex_brand_color, SingleColor};
-use crate::codex_icon;
-use crate::codex_poll;
+use crate::codex_colors::{brand_color, SingleColor};
 use crate::diagnose;
 use crate::localization::{self, LanguageId, Strings};
-use crate::models::{AppUsageData, QuotaDisplayMode};
+use crate::models::{AppUsageData, Provider, QuotaDisplayMode};
 use crate::native_interop::{
     self, Color, TIMER_COUNTDOWN, TIMER_FRESHNESS, TIMER_POLL, TIMER_TASKBAR_RETRY, WM_APP_TRAY,
     WM_APP_USAGE_UPDATED,
 };
 use crate::poller;
+use crate::provider_icon;
+use crate::quota_poll;
 use crate::quota_refresh;
 use crate::quota_text;
 use crate::quota_tooltip;
@@ -70,10 +70,11 @@ struct AppState {
     settings_theme: SettingsTheme,
     codex_identity: Option<ApprovedExecutable>,
 
-    codex_session_percent: f64,
-    codex_session_text: String,
-    codex_weekly_percent: f64,
-    codex_weekly_text: String,
+    provider: Provider,
+    session_percent: f64,
+    session_text: String,
+    weekly_percent: f64,
+    weekly_text: String,
     show_codex: bool,
     show_session_window: bool,
     show_weekly_window: bool,
@@ -81,12 +82,16 @@ struct AppState {
     notified_quota_windows: BTreeSet<String>,
     notify_on_reset: bool,
     reset_observations: crate::reset_alerts::ResetObservations,
+    claude_reset_observations: crate::reset_alerts::ResetObservations,
 
     data: Option<AppUsageData>,
 
     poll_interval_ms: u32,
     adaptive_refresh: bool,
-    monitor: codex_poll::Monitor,
+    /// Scheduler of the active provider.
+    monitor: quota_poll::Monitor,
+    /// The other provider keeps its last reading but is not polled.
+    parked_monitor: quota_poll::Monitor,
     recovery_watch: Option<recovery_events::Watch>,
     recovery_debounce: recovery_events::Debounce,
     has_poll_result: bool,
@@ -101,6 +106,52 @@ struct AppState {
     drag_start_offset: i32,
 
     widget_visible: bool,
+}
+
+impl AppState {
+    fn monitor_for(&self, provider: Provider) -> &quota_poll::Monitor {
+        if self.monitor.provider == provider {
+            &self.monitor
+        } else {
+            &self.parked_monitor
+        }
+    }
+
+    /// Show the other provider, starting from its last reading if it has one.
+    /// Returns false when it is already active.
+    fn select_provider(&mut self, provider: Provider) -> bool {
+        if self.provider == provider {
+            return false;
+        }
+        self.provider = provider;
+        std::mem::swap(&mut self.monitor, &mut self.parked_monitor);
+        self.publish_cached();
+        true
+    }
+
+    /// Copy the active provider's latest reading into the displayed values.
+    fn publish_cached(&mut self) {
+        let cached = self.monitor.cached();
+        let usage = cached.usage.as_ref();
+        self.session_percent = usage.map_or(0.0, |u| u.session.percentage);
+        self.weekly_percent = usage.map_or(0.0, |u| u.weekly.percentage);
+        self.data = Some(cached);
+        self.has_poll_result = true;
+        refresh_usage_texts(self);
+    }
+}
+
+/// The active provider's scheduler, then the parked one.
+fn new_monitors(provider: Provider) -> (quota_poll::Monitor, quota_poll::Monitor) {
+    let other = match provider {
+        Provider::Codex => Provider::Claude,
+        Provider::Claude => Provider::Codex,
+    };
+    let now = Instant::now();
+    (
+        quota_poll::Monitor::new(provider, now),
+        quota_poll::Monitor::new(other, now),
+    )
 }
 
 const POLL_1_MIN: u32 = 60_000;
@@ -138,6 +189,7 @@ const IDM_QUOTA_USED: u16 = 53;
 const IDM_QUOTA_REMAINING: u16 = 54;
 const IDM_ALERT_RESET: u16 = 84;
 const IDM_MODEL_CODEX: u16 = 61;
+const IDM_MODEL_CLAUDE: u16 = 62;
 const IDM_SHOW_SESSION_WINDOW: u16 = 71;
 const IDM_SHOW_WEEKLY_WINDOW: u16 = 72;
 const IDM_ALERT_OFF: u16 = 80;
@@ -528,11 +580,11 @@ impl Appearance {
         .min((row_height - sc(2)).max(1))
     }
 
-    fn bar_color(self, used: f64, dark: bool) -> Color {
+    fn bar_color(self, provider: Provider, used: f64, dark: bool) -> Color {
         match self.color_mode {
             ColorMode::Remaining => remaining_bar_color(poller::remaining_percentage(used), dark),
             ColorMode::Single => self.single_color.bar(dark),
-            ColorMode::Brand => codex_brand_color(dark),
+            ColorMode::Brand => brand_color(provider, dark),
         }
     }
 }
@@ -561,6 +613,8 @@ struct SettingsFile {
     quota_display_mode: Option<QuotaDisplayMode>,
     #[serde(default = "default_widget_visible")]
     widget_visible: bool,
+    #[serde(default)]
+    provider: Provider,
     #[serde(default = "default_show_codex")]
     show_codex: bool,
     #[serde(default = "default_show_usage_window")]
@@ -575,6 +629,8 @@ struct SettingsFile {
     notify_on_reset: bool,
     #[serde(default)]
     reset_observations: crate::reset_alerts::ResetObservations,
+    #[serde(default)]
+    claude_reset_observations: crate::reset_alerts::ResetObservations,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     codex_executable: Option<ApprovedExecutable>,
 }
@@ -593,6 +649,7 @@ impl Default for SettingsFile {
             quota_display_mode: Some(QuotaDisplayMode::Remaining),
             settings_theme: SettingsTheme::default(),
             widget_visible: true,
+            provider: Provider::default(),
             show_codex: true,
             show_session_window: true,
             show_weekly_window: true,
@@ -600,6 +657,7 @@ impl Default for SettingsFile {
             notified_quota_windows: Vec::new(),
             notify_on_reset: false,
             reset_observations: Default::default(),
+            claude_reset_observations: Default::default(),
             codex_executable: None,
         }
     }
@@ -673,6 +731,7 @@ fn save_state_settings() -> bool {
             quota_display_mode: Some(s.quota_display_mode),
             settings_theme: s.settings_theme,
             widget_visible: s.widget_visible,
+            provider: s.provider,
             show_codex: s.show_codex,
             show_session_window: s.show_session_window,
             show_weekly_window: s.show_weekly_window,
@@ -680,6 +739,7 @@ fn save_state_settings() -> bool {
             notified_quota_windows: s.notified_quota_windows.iter().cloned().collect(),
             notify_on_reset: s.notify_on_reset,
             reset_observations: s.reset_observations.clone(),
+            claude_reset_observations: s.claude_reset_observations.clone(),
             codex_executable: s.codex_identity.clone(),
         })
     });
@@ -754,7 +814,6 @@ fn service_tooltip(
 }
 
 struct QuotaAlert {
-    kind: tray_icon::TrayIconKind,
     title: String,
     message: String,
 }
@@ -768,15 +827,14 @@ fn collect_low_quota_alerts(state: &mut AppState, data: &AppUsageData) -> Vec<Qu
     let strings = state.language.strings();
     let mut alerts = Vec::new();
     if state.show_codex {
-        if let Some(usage) = data.codex.as_ref() {
+        if let Some(usage) = data.usage.as_ref() {
             append_provider_alerts(
                 &mut alerts,
                 &mut state.notified_quota_windows,
                 threshold,
                 state.language,
-                tray_icon::TrayIconKind::Codex,
-                "codex",
-                strings.codex_model,
+                state.provider.key(),
+                state.provider.name(),
                 usage,
                 strings,
             );
@@ -791,7 +849,6 @@ fn append_provider_alerts(
     notified: &mut BTreeSet<String>,
     threshold: u8,
     language: LanguageId,
-    kind: tray_icon::TrayIconKind,
     provider_key: &str,
     provider_label: &str,
     usage: &crate::models::UsageData,
@@ -802,7 +859,6 @@ fn append_provider_alerts(
         notified,
         threshold,
         language,
-        kind,
         provider_key,
         provider_label,
         "session",
@@ -814,7 +870,6 @@ fn append_provider_alerts(
         notified,
         threshold,
         language,
-        kind,
         provider_key,
         provider_label,
         "weekly",
@@ -829,7 +884,6 @@ fn append_quota_alert(
     notified: &mut BTreeSet<String>,
     threshold: u8,
     language: LanguageId,
-    kind: tray_icon::TrayIconKind,
     provider_key: &str,
     provider_label: &str,
     window_key: &str,
@@ -875,7 +929,6 @@ fn append_quota_alert(
         )
     };
     alerts.push(QuotaAlert {
-        kind,
         title,
         message,
     });
@@ -889,9 +942,9 @@ fn tray_icon_data_from_state() -> Option<tray_icon::TrayIconData> {
             let strings = s.language.strings();
             if s.show_codex {
                 services.push(service_tooltip(
-                    strings.codex_model,
-                    &s.codex_session_text,
-                    &s.codex_weekly_text,
+                    s.provider.name(),
+                    &s.session_text,
+                    &s.weekly_text,
                     s.show_session_window,
                     s.show_weekly_window,
                 ));
@@ -906,10 +959,10 @@ fn tray_icon_data_from_state() -> Option<tray_icon::TrayIconData> {
         }
         Some(s) => {
             let strings = s.language.strings();
-            let tooltip = if s.show_codex {
-                strings.codex_window_title
-            } else {
-                strings.window_title
+            let tooltip = match s.provider {
+                Provider::Codex if s.show_codex => strings.codex_window_title,
+                Provider::Codex => strings.window_title,
+                Provider::Claude => Provider::Claude.name(),
             };
             Some(tray_icon::TrayIconData {
                 tooltip: tooltip.to_string(),
@@ -1197,17 +1250,17 @@ fn refresh_usage_texts(state: &mut AppState) -> bool {
         .flatten();
     for (visible, usage, session, weekly) in [(
         state.show_codex,
-        data.codex.as_ref(),
-        &mut state.codex_session_text,
-        &mut state.codex_weekly_text,
+        data.usage.as_ref(),
+        &mut state.session_text,
+        &mut state.weekly_text,
     )] {
         if !visible {
             continue;
         }
-        let codex = &state.monitor.codex;
+        let service = &state.monitor.service;
         if let Some(usage) = usage {
-            let observed_at = codex.history.last_success;
-            let stale = codex.stale(now);
+            let observed_at = service.history.last_success;
+            let stale = service.stale(now);
             for (weekly, output, section) in [
                 (false, session, &usage.session),
                 (true, weekly, &usage.weekly),
@@ -1224,7 +1277,7 @@ fn refresh_usage_texts(state: &mut AppState) -> bool {
                 *output = text;
             }
         } else {
-            let label = codex
+            let label = service
                 .error
                 .map(|error| poll_error_display_label(error, state.language))
                 .unwrap_or("...");
@@ -1796,12 +1849,12 @@ fn total_widget_width_for_state(state: &AppState) -> i32 {
 fn has_cross_day_reset(
     appearance: Appearance,
     session_visible: bool,
-    codex_visible: bool,
+    service_visible: bool,
     session: &str,
 ) -> bool {
     appearance.reset_time_display == ResetTimeDisplay::Clock
         && session_visible
-        && codex_visible
+        && service_visible
         && {
             let reset = quota_text::parts(session).1.as_bytes();
             reset.get(2) == Some(&b'/') && reset.get(8) == Some(&b':')
@@ -1813,7 +1866,7 @@ fn current_usage_layout_widths(state: &AppState) -> (i32, i32) {
         state.appearance,
         state.show_session_window,
         state.show_codex,
-        &state.codex_session_text,
+        &state.session_text,
     );
     usage_layout_widths(state.language, state.appearance, cross_day)
 }
@@ -1971,6 +2024,7 @@ pub fn run() {
 
         let is_dark = theme::is_dark_mode();
         let mut embedded = false;
+        let (monitor, parked_monitor) = new_monitors(settings.provider);
 
         {
             let mut state = lock_state();
@@ -1987,10 +2041,11 @@ pub fn run() {
                 quota_display_mode: settings.quota_display_mode.unwrap_or_default(),
                 settings_theme: settings.settings_theme,
                 codex_identity: settings.codex_executable.clone(),
-                codex_session_percent: 0.0,
-                codex_session_text: "--".to_string(),
-                codex_weekly_percent: 0.0,
-                codex_weekly_text: "--".to_string(),
+                session_percent: 0.0,
+                session_text: "--".to_string(),
+                weekly_percent: 0.0,
+                weekly_text: "--".to_string(),
+                provider: settings.provider,
                 show_codex: settings.show_codex,
 
                 show_session_window: settings.show_session_window,
@@ -1999,10 +2054,12 @@ pub fn run() {
                 notified_quota_windows: settings.notified_quota_windows.into_iter().collect(),
                 notify_on_reset: settings.notify_on_reset,
                 reset_observations: settings.reset_observations,
+                claude_reset_observations: settings.claude_reset_observations,
                 data: None,
                 poll_interval_ms: settings.poll_interval_ms,
                 adaptive_refresh: settings.adaptive_refresh,
-                monitor: codex_poll::Monitor::new(Instant::now()),
+                monitor,
+                parked_monitor,
                 recovery_watch: Some(recovery_events::Watch::register(hwnd)),
                 recovery_debounce: recovery_events::Debounce::default(),
                 has_poll_result: false,
@@ -2113,21 +2170,29 @@ fn update_quota_tooltips() {
                 + sc(DIVIDER_RIGHT_MARGIN)
                 + period_label_column_width(label_width, s.appearance);
             if s.show_codex {
-                let name = "Codex";
-                let session = &s.codex_session_text;
-                let codex = &s.monitor.codex;
+                let name = s.provider.name();
+                let session = &s.session_text;
+                let service = &s.monitor.service;
                 let now = SystemTime::now();
-                let description = codex.description(now, Instant::now(), chinese);
+                let description = service.description(now, Instant::now(), chinese);
                 let mut text = format!("{name}\n{description}");
-                if codex.error.is_some() && session == "!" {
+                if service.error.is_some() && session == "!" {
                     text.push_str(if chinese {
                         "\n本服务本次未返回额度。"
                     } else {
                         "\nThis provider did not return quota in the latest update."
                     });
                 }
-                if let Some(usage) = codex.data.as_ref().filter(|_| codex.error.is_none()) {
-                    for note in window_notes(usage, codex.history.last_success, now, s.language) {
+                if s.provider == Provider::Claude
+                    && service.error == Some(poller::PollError::ExecutableChanged)
+                {
+                    text.push_str(
+                        "\nNo Claude Code signed by Anthropic was found at \
+                         %USERPROFILE%\\.local\\bin\\claude.exe.",
+                    );
+                }
+                if let Some(usage) = service.data.as_ref().filter(|_| service.error.is_none()) {
+                    for note in window_notes(usage, service.history.last_success, now, s.language) {
                         text.push('\n');
                         text.push_str(&note);
                     }
@@ -2154,7 +2219,8 @@ struct WidgetContent<'a> {
     appearance: Appearance,
     language: LanguageId,
     mode: QuotaDisplayMode,
-    codex_visible: bool,
+    provider: Provider,
+    service_visible: bool,
     visible_rows: [bool; 2],
     used: [[f64; 1]; 2],
     text: [[std::borrow::Cow<'a, str>; 1]; 2],
@@ -2168,10 +2234,11 @@ impl WidgetContent<'static> {
             appearance: s.appearance,
             language: s.language,
             mode: s.quota_display_mode,
-            codex_visible: s.show_codex,
+            provider: s.provider,
+            service_visible: s.show_codex,
             visible_rows: [s.show_session_window, s.show_weekly_window],
-            used: [[s.codex_session_percent], [s.codex_weekly_percent]],
-            text: [values(&s.codex_session_text), values(&s.codex_weekly_text)],
+            used: [[s.session_percent], [s.weekly_percent]],
+            text: [values(&s.session_text), values(&s.weekly_text)],
         }
     }
 }
@@ -2312,7 +2379,8 @@ fn paint_content(hdc: HDC, width: i32, height: i32, content: &WidgetContent<'_>)
         mut appearance,
         language,
         mode,
-        codex_visible,
+        provider,
+        service_visible,
         visible_rows,
         used,
         ref text,
@@ -2327,7 +2395,7 @@ fn paint_content(hdc: HDC, width: i32, height: i32, content: &WidgetContent<'_>)
     let cross_day = has_cross_day_reset(
         appearance,
         visible_rows[0],
-        codex_visible,
+        service_visible,
         text[0][0].as_ref(),
     );
     let (label_width, text_width) = usage_layout_widths(language, appearance, cross_day);
@@ -2399,9 +2467,9 @@ fn paint_content(hdc: HDC, width: i32, height: i32, content: &WidgetContent<'_>)
 
         let model_left = content_x + period_label_column_width(label_width, appearance);
         if !appearance.hide_codex_logo {
-            let size = sc(codex_icon::SIZE).min(height);
-            if codex_visible {
-                codex_icon::draw(hdc, model_left, (height - size) / 2, size);
+            let size = sc(provider_icon::SIZE).min(height);
+            if service_visible {
+                provider_icon::draw(hdc, model_left, (height - size) / 2, size, provider);
             }
         }
 
@@ -2428,8 +2496,8 @@ fn paint_content(hdc: HDC, width: i32, height: i32, content: &WidgetContent<'_>)
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
             }
-            let model_x = model_left + codex_mark_width(appearance);
-            if codex_visible {
+            let model_x = model_left + logo_width(appearance);
+            if service_visible {
                 let value_color = text_color;
                 let used = used[row][0];
                 draw_usage_bar(
@@ -2441,7 +2509,7 @@ fn paint_content(hdc: HDC, width: i32, height: i32, content: &WidgetContent<'_>)
                     bar_width,
                     mode.percentage(used),
                     &text[row][0],
-                    &appearance.bar_color(used, is_dark),
+                    &appearance.bar_color(provider, used, is_dark),
                     &track,
                     &value_color,
                     text_width,
@@ -2548,28 +2616,30 @@ fn do_poll(send_hwnd: SendHwnd) {
             );
         }
     }
-    codex_poll::launch(
+    quota_poll::launch(
         jobs,
         |job| {
             let identity = {
                 let state = lock_state();
                 let Some(state) = state.as_ref() else {
-                    return codex_poll::Attempt::cancelled();
+                    return quota_poll::Attempt::cancelled();
                 };
-                if !state.show_codex || !state.monitor.job_is_current(job) {
-                    return codex_poll::Attempt::cancelled();
+                if !state.show_codex || !state.monitor_for(job.provider).job_is_current(job) {
+                    return quota_poll::Attempt::cancelled();
                 }
                 state.codex_identity.clone()
             };
-            codex_poll::execute(job, || poller::poll_codex(identity.as_ref()))
+            quota_poll::execute(job, || match job.provider {
+                Provider::Codex => poller::poll_codex(identity.as_ref()),
+                Provider::Claude => poller::poll_claude(),
+            })
         },
-        move |job, attempt| complete_codex_poll(send_hwnd, job, attempt),
+        move |job, attempt| complete_poll(send_hwnd, job, attempt),
     );
 }
 
 fn collect_reset_alerts(
     state: &mut AppState,
-    _provider: usize,
     usage: &crate::models::UsageData,
     now: SystemTime,
     alerts: &mut Vec<QuotaAlert>,
@@ -2578,13 +2648,17 @@ fn collect_reset_alerts(
         return false;
     }
     let strings = state.language.strings();
-    let (name, kind) = (strings.codex_model, tray_icon::TrayIconKind::Codex);
+    let name = state.provider.name();
+    let observations = match state.provider {
+        Provider::Codex => &mut state.reset_observations,
+        Provider::Claude => &mut state.claude_reset_observations,
+    };
     let mut changed = false;
     for (weekly, section, window) in [
         (false, &usage.session, strings.session_window),
         (true, &usage.weekly, strings.weekly_window),
     ] {
-        let (saved, reset) = state.reset_observations.observe(weekly, section, now);
+        let (saved, reset) = observations.observe(weekly, section, now);
         changed |= saved;
         if reset {
             let (title, message) = if state.language == LanguageId::SimplifiedChinese {
@@ -2599,7 +2673,6 @@ fn collect_reset_alerts(
                 )
             };
             alerts.push(QuotaAlert {
-                kind,
                 title,
                 message,
             });
@@ -2608,14 +2681,20 @@ fn collect_reset_alerts(
     changed
 }
 
-fn complete_codex_poll(send_hwnd: SendHwnd, job: &codex_poll::Job, attempt: codex_poll::Attempt) {
+fn complete_poll(send_hwnd: SendHwnd, job: &quota_poll::Job, attempt: quota_poll::Attempt) {
     let hwnd = send_hwnd.to_hwnd();
     let (alerts, auth_notice, settings_changed) = {
         let mut state = lock_state();
         let Some(s) = state.as_mut() else {
             return;
         };
-        let completion = s.monitor.finish(
+        let active = job.provider == s.provider;
+        let monitor = if active {
+            &mut s.monitor
+        } else {
+            &mut s.parked_monitor
+        };
+        let completion = monitor.finish(
             job,
             attempt,
             Instant::now(),
@@ -2623,9 +2702,9 @@ fn complete_codex_poll(send_hwnd: SendHwnd, job: &codex_poll::Job, attempt: code
             s.poll_interval_ms,
             s.adaptive_refresh,
         );
-        if !completion.accepted {
-            // A selection change can leave a new request waiting for the old
-            // worker to finish. Release it without publishing the stale result.
+        if !completion.accepted || !active {
+            // The provider may have been switched while this request ran. Its
+            // reading is kept for later, but not published over the active one.
             unsafe {
                 SetTimer(hwnd, TIMER_POLL, effective_poll_interval(s), None);
             }
@@ -2633,49 +2712,50 @@ fn complete_codex_poll(send_hwnd: SendHwnd, job: &codex_poll::Job, attempt: code
         }
         let mut fresh = AppUsageData::default();
         if completion.successful {
-            fresh.codex = s.monitor.codex.data.clone();
+            fresh.usage = s.monitor.service.data.clone();
         }
         let previous_keys = s.notified_quota_windows.clone();
         let mut alerts = collect_low_quota_alerts(s, &fresh);
         let mut settings_changed = previous_keys != s.notified_quota_windows;
-        let usage = &fresh.codex;
+        let usage = &fresh.usage;
         if let Some(usage) = usage.as_ref() {
             settings_changed |=
-                collect_reset_alerts(s, job.id, usage, SystemTime::now(), &mut alerts);
+                collect_reset_alerts(s, usage, SystemTime::now(), &mut alerts);
         }
-        let cached = s.monitor.cached();
-        let usage = cached.codex.as_ref();
-        s.codex_session_percent = usage.map_or(0.0, |u| u.session.percentage);
-        s.codex_weekly_percent = usage.map_or(0.0, |u| u.weekly.percentage);
-        s.data = Some(cached);
-        s.has_poll_result = true;
-        refresh_usage_texts(s);
+        s.publish_cached();
         unsafe {
             SetTimer(hwnd, TIMER_POLL, effective_poll_interval(s), None);
         }
-        let codex = &s.monitor.codex;
+        let service = &s.monitor.service;
         diagnose::log(format!(
-            "Codex poll completed error={:?} interval_ms={}",
-            codex.error, codex.interval_ms
+            "{} poll completed error={:?} interval_ms={}",
+            job.provider.name(),
+            service.error,
+            service.interval_ms
         ));
         let notice = completion.notify_auth.then(|| {
             let strings = s.language.strings();
-            (
-                tray_icon::TrayIconKind::Codex,
-                strings.codex_token_expired_title,
-                strings.codex_token_expired_body,
-            )
+            match job.provider {
+                Provider::Codex => (
+                    strings.codex_token_expired_title,
+                    strings.codex_token_expired_body,
+                ),
+                Provider::Claude => (
+                    strings.claude_token_expired_title,
+                    strings.claude_token_expired_body,
+                ),
+            }
         });
         (alerts, notice, settings_changed)
     };
     for alert in &alerts {
-        tray_icon::notify_balloon(hwnd, alert.kind, &alert.title, &alert.message);
+        tray_icon::notify_balloon(hwnd, &alert.title, &alert.message);
     }
     if settings_changed {
         save_state_settings();
     }
-    if let Some((kind, title, body)) = auth_notice {
-        tray_icon::notify_balloon(hwnd, kind, title, body);
+    if let Some((title, body)) = auth_notice {
+        tray_icon::notify_balloon(hwnd, title, body);
     }
     unsafe {
         let _ = PostMessageW(hwnd, WM_APP_USAGE_UPDATED, WPARAM(0), LPARAM(0));
@@ -2694,10 +2774,10 @@ fn schedule_countdown_timer() {
         return;
     };
     let delays = [
-        data.codex
+        data.usage
             .as_ref()
             .and_then(|usage| poller::time_until_display_change(usage.session.resets_at)),
-        data.codex
+        data.usage
             .as_ref()
             .and_then(|usage| poller::time_until_display_change(usage.weekly.resets_at)),
     ];
@@ -3271,8 +3351,8 @@ unsafe extern "system" fn wnd_proc(
                     {
                         let mut state = lock_state();
                         if let Some(s) = state.as_mut() {
-                            s.codex_session_text = "...".to_string();
-                            s.codex_weekly_text = "...".to_string();
+                            s.session_text = "...".to_string();
+                            s.weekly_text = "...".to_string();
                         }
                     }
                     render_layered();
@@ -3533,25 +3613,27 @@ unsafe extern "system" fn wnd_proc(
                         }
                     };
                     for alert in &alerts {
-                        tray_icon::notify_balloon(hwnd, alert.kind, &alert.title, &alert.message);
+                        tray_icon::notify_balloon(hwnd, &alert.title, &alert.message);
                     }
                     save_state_settings();
                 }
-                IDM_MODEL_CODEX => {
-                    {
-                        let mut state = lock_state();
-                        if let Some(s) = state.as_mut() {
-                            s.show_codex = true;
-                            s.codex_session_text = "...".to_string();
-                            s.codex_weekly_text = "...".to_string();
-                        }
+                IDM_MODEL_CODEX | IDM_MODEL_CLAUDE => {
+                    let provider = if id == IDM_MODEL_CLAUDE {
+                        Provider::Claude
+                    } else {
+                        Provider::Codex
+                    };
+                    let changed = lock_state()
+                        .as_mut()
+                        .is_some_and(|s| s.select_provider(provider));
+                    if changed {
+                        save_state_settings();
+                        position_at_taskbar();
+                        render_layered();
+                        sync_tray_icons(hwnd);
+                        schedule_countdown_timer();
+                        request_poll(SendHwnd::from_hwnd(hwnd), true);
                     }
-                    save_state_settings();
-                    position_at_taskbar();
-                    render_layered();
-                    sync_tray_icons(hwnd);
-                    let sh = SendHwnd::from_hwnd(hwnd);
-                    request_poll(sh, true);
                 }
                 IDM_QUOTA_USED | IDM_QUOTA_REMAINING => {
                     if let Some(s) = lock_state().as_mut() {
@@ -3655,13 +3737,31 @@ fn select_settings_display(hwnd: HWND, target: HWND) {
 }
 
 fn show_context_menu(hwnd: HWND) {
-    let (strings, widget_visible) = {
+    let (strings, widget_visible, provider) = {
         let state = lock_state();
         let Some(s) = state.as_ref() else { return };
-        (s.language.strings(), s.widget_visible)
+        (s.language.strings(), s.widget_visible, s.provider)
     };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
+        for (id, name) in [
+            (IDM_MODEL_CODEX, Provider::Codex.name()),
+            (IDM_MODEL_CLAUDE, Provider::Claude.name()),
+        ] {
+            let text = native_interop::wide_str(name);
+            let _ = AppendMenuW(menu, MF_STRING, id as usize, PCWSTR(text.as_ptr()));
+        }
+        let _ = CheckMenuRadioItem(
+            menu,
+            IDM_MODEL_CODEX as u32,
+            IDM_MODEL_CLAUDE as u32,
+            match provider {
+                Provider::Codex => IDM_MODEL_CODEX,
+                Provider::Claude => IDM_MODEL_CLAUDE,
+            } as u32,
+            MF_BYCOMMAND.0,
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         for (id, label, flags) in [
             (1, strings.refresh.to_owned(), MENU_ITEM_FLAGS(0)),
             (
@@ -3753,16 +3853,16 @@ fn usage_bar_width(segment_count: i32, appearance: Appearance) -> i32 {
     }
 }
 
-fn codex_mark_width(appearance: Appearance) -> i32 {
+fn logo_width(appearance: Appearance) -> i32 {
     if appearance.hide_codex_logo {
         0
     } else {
-        sc(codex_icon::SIZE + codex_icon::RIGHT_MARGIN)
+        sc(provider_icon::SIZE + provider_icon::RIGHT_MARGIN)
     }
 }
 
 fn model_usage_width(segment_count: i32, text_width: i32, appearance: Appearance) -> i32 {
-    codex_mark_width(appearance)
+    logo_width(appearance)
         + usage_bar_width(segment_count, appearance)
         + sc(BAR_RIGHT_MARGIN)
         + text_width
@@ -4397,6 +4497,20 @@ mod tests {
     }
 
     #[test]
+    fn provider_defaults_to_codex_and_round_trips() {
+        let old: SettingsFile = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.provider, Provider::Codex);
+        let saved = serde_json::to_value(SettingsFile {
+            provider: Provider::Claude,
+            ..SettingsFile::default()
+        })
+        .unwrap();
+        assert_eq!(saved["provider"], "claude");
+        let loaded: SettingsFile = serde_json::from_value(saved).unwrap();
+        assert_eq!(normalize_settings(loaded).provider, Provider::Claude);
+    }
+
+    #[test]
     fn formats_precise_local_reset_time() {
         let local = SYSTEMTIME {
             wYear: 2026,
@@ -4554,7 +4668,6 @@ mod tests {
                 &mut notified,
                 10,
                 LanguageId::English,
-                tray_icon::TrayIconKind::Codex,
                 "codex",
                 "Codex",
                 "session",
@@ -4578,7 +4691,6 @@ mod tests {
             &mut notified,
             20,
             LanguageId::SimplifiedChinese,
-            tray_icon::TrayIconKind::Codex,
             "codex",
             "Codex",
             "session",
@@ -4590,7 +4702,6 @@ mod tests {
             &mut notified,
             20,
             LanguageId::SimplifiedChinese,
-            tray_icon::TrayIconKind::Codex,
             "codex",
             "Codex",
             "session",
@@ -4609,7 +4720,6 @@ mod tests {
             &mut notified,
             20,
             LanguageId::SimplifiedChinese,
-            tray_icon::TrayIconKind::Codex,
             "codex",
             "Codex",
             "session",
@@ -4628,8 +4738,8 @@ mod tests {
         };
         let regular = total_widget_width_for(LanguageId::SimplifiedChinese, original);
         let without_logos = total_widget_width_for(LanguageId::SimplifiedChinese, hidden);
-        assert_eq!(regular - without_logos, codex_mark_width(original));
-        assert_eq!(codex_mark_width(hidden), 0);
+        assert_eq!(regular - without_logos, logo_width(original));
+        assert_eq!(logo_width(hidden), 0);
     }
 
     #[test]

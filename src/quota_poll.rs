@@ -1,12 +1,12 @@
-//! Codex-only quota scheduler used by production.
+//! Quota scheduler for one service.
 
-use crate::models::{AppUsageData, UsageData};
+use crate::models::{AppUsageData, Provider, UsageData};
 use crate::poller::PollError;
 use crate::quota_refresh::{self, History, ResetRefresh};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-pub struct CodexState {
+pub struct ServiceState {
     pub data: Option<UsageData>,
     pub history: History,
     pub error: Option<PollError>,
@@ -23,7 +23,7 @@ pub struct CodexState {
 
 #[derive(Clone)]
 pub struct Job {
-    pub id: usize,
+    pub provider: Provider,
     generation: u64,
     ticket: u64,
     forced: bool,
@@ -53,7 +53,8 @@ pub struct Completion {
 }
 
 pub struct Monitor {
-    pub codex: CodexState,
+    pub provider: Provider,
+    pub service: ServiceState,
 }
 
 fn is_auth(error: PollError) -> bool {
@@ -89,19 +90,20 @@ pub fn launch(
         let worker_poll = poll.clone();
         let worker_complete = complete.clone();
         if let Err(error) = std::thread::Builder::new()
-            .name("quota-codex".to_string())
+            .name(format!("quota-{}", job.provider.key()))
             .spawn(move || worker_complete(&worker_job, worker_poll(&worker_job)))
         {
-            crate::diagnose::log_error("unable to start Codex quota query", error);
+            crate::diagnose::log_error("unable to start quota query", error);
             complete(&job, Attempt::from_result(Err(PollError::RequestFailed)));
         }
     }
 }
 
 impl Monitor {
-    pub fn new(now: Instant) -> Self {
+    pub fn new(provider: Provider, now: Instant) -> Self {
         Self {
-            codex: CodexState {
+            provider,
+            service: ServiceState {
                 data: None,
                 history: History::default(),
                 error: None,
@@ -119,15 +121,15 @@ impl Monitor {
     }
 
     pub fn job_is_current(&self, job: &Job) -> bool {
-        self.codex.in_flight == Some(job.ticket) && self.codex.generation() == job.generation
+        self.service.in_flight == Some(job.ticket) && self.service.generation() == job.generation
     }
 
     pub fn force(&mut self, now: Instant, include_auth: bool) {
-        self.codex.due = self
-            .codex
+        self.service.due = self
+            .service
             .retry_not_before
             .map_or(now, |deadline| deadline.max(now));
-        self.codex.forced |= include_auth || !self.codex.auth_paused;
+        self.service.forced |= include_auth || !self.service.auth_paused;
     }
 
     pub fn wake(&mut self, now: Instant, base: u32) -> (Vec<Job>, u32) {
@@ -136,14 +138,14 @@ impl Monitor {
     }
 
     fn plan(&mut self, now: Instant) -> Vec<Job> {
-        let s = &mut self.codex;
+        let s = &mut self.service;
         if s.in_flight.is_some() || s.due > now {
             return Vec::new();
         }
         s.next_ticket = s.next_ticket.wrapping_add(1);
         s.in_flight = Some(s.next_ticket);
         vec![Job {
-            id: 1,
+            provider: self.provider,
             generation: 0,
             ticket: s.next_ticket,
             forced: std::mem::take(&mut s.forced),
@@ -160,7 +162,7 @@ impl Monitor {
         base: u32,
         adaptive: bool,
     ) -> Completion {
-        let s = &mut self.codex;
+        let s = &mut self.service;
         if s.in_flight != Some(job.ticket) {
             return Completion {
                 accepted: false,
@@ -219,7 +221,7 @@ impl Monitor {
     }
 
     pub fn reconfigure(&mut self, base: u32, adaptive: bool, now: Instant, wall: SystemTime) {
-        let s = &mut self.codex;
+        let s = &mut self.service;
         if s.error.is_none() {
             s.interval_ms = quota_refresh::interval_ms(base, adaptive, s.data.as_ref());
             if let Some(ms) = s.data.as_ref().and_then(|data| next_reset_ms(data, wall)) {
@@ -233,8 +235,8 @@ impl Monitor {
     }
 
     pub fn delay_ms(&self, now: Instant, base: u32) -> u32 {
-        if self.codex.in_flight.is_none() {
-            self.codex
+        if self.service.in_flight.is_none() {
+            self.service
                 .due
                 .saturating_duration_since(now)
                 .as_millis()
@@ -246,12 +248,12 @@ impl Monitor {
 
     pub fn cached(&self) -> AppUsageData {
         AppUsageData {
-            codex: self.codex.data.clone(),
+            usage: self.service.data.clone(),
         }
     }
 }
 
-impl CodexState {
+impl ServiceState {
     pub fn description(&self, now: SystemTime, _monotonic: Instant, chinese: bool) -> String {
         self.history
             .description(now, chinese, self.error.is_none(), self.interval_ms)

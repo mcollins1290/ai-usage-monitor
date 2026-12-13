@@ -43,7 +43,8 @@ fn sample(
         appearance,
         language,
         mode: QuotaDisplayMode::Remaining,
-        codex_visible: true,
+        provider: Provider::Codex,
+        service_visible: true,
         visible_rows: [true; 2],
         used: USED,
         text,
@@ -251,7 +252,7 @@ mod tests {
         let bar_left = sc(LEFT_DIVIDER_W)
             + sc(DIVIDER_RIGHT_MARGIN)
             + period_label_column_width(label_width, appearance)
-            + codex_mark_width(appearance);
+            + logo_width(appearance);
         let row_height = appearance.row_height();
         let gap = (height - 2 * row_height).clamp(0, sc(5));
         let row_top = (height - 2 * row_height - gap) / 2;
@@ -264,7 +265,7 @@ mod tests {
             for (row, values) in content.used.iter().enumerate() {
                 let top = row_top + row as i32 * (row_height + gap);
                 let bar = top + inset..top + inset + bar_height;
-                let accent = dib_rgb(appearance.bar_color(values[column], dark));
+                let accent = dib_rgb(appearance.bar_color(content.provider, values[column], dark));
                 let mut lit_pixels = 0;
                 for y in top..top + row_height {
                     for x in left..left + bar_width {

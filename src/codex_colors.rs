@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::models::Provider;
 use crate::native_interop::Color;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,10 @@ impl SingleColor {
     }
 }
 
-pub fn codex_brand_color(dark: bool) -> Color {
-    Color::from_hex(if dark { "#34D399" } else { "#0F8F70" })
+pub fn brand_color(provider: Provider, dark: bool) -> Color {
+    let (light, dark_color) = match provider {
+        Provider::Codex => ("#0F8F70", "#34D399"),
+        Provider::Claude => ("#A94F32", "#D97757"),
+    };
+    Color::from_hex(if dark { dark_color } else { light })
 }

@@ -1,6 +1,7 @@
-//! Codex-only quota adapter.
+//! Quota adapter for the supported services.
 
 use crate::app_server;
+use crate::claude_usage;
 use crate::localization::Strings;
 use crate::models::{QuotaDisplayMode, UsageData, UsageSection};
 use std::time::{Duration, SystemTime};
@@ -29,6 +30,10 @@ pub fn poll_codex(
 ) -> Result<UsageData, PollError> {
     let identity = identity.ok_or(PollError::ApprovalRequired)?;
     app_server::read_rate_limits(identity).map_err(app_server_error)
+}
+
+pub fn poll_claude() -> Result<UsageData, PollError> {
+    claude_usage::read_usage().map_err(app_server_error)
 }
 
 pub fn format_quota_line(
@@ -102,6 +107,7 @@ pub fn app_server_error(error: app_server::AppServerError) -> PollError {
         | AppServerError::IdentityPathNotCanonical
         | AppServerError::ExecutableMissing
         | AppServerError::HashMismatch
+        | AppServerError::UntrustedPublisher
         | AppServerError::VersionMismatch => PollError::ExecutableChanged,
         AppServerError::AuthenticationRequired => PollError::AuthRequired,
         _ => PollError::RequestFailed,

@@ -34,6 +34,8 @@ pub(super) const STRINGS: Strings = Strings {
     day_suffix: "d",
     hour_suffix: "u",
     minute_suffix: "m",
+    claude_token_expired_title: "Claude Code-authenticatiefout",
+    claude_token_expired_body: "Voer 'claude' uit in een terminal, gebruik daarna '/login' en volg de stappen. Ververs of herstart de app daarna.",
     codex_token_expired_title: "Codex-authenticatiefout",
     codex_token_expired_body: "Voer 'codex' uit in een terminal en volg de aanmeldstappen. Ververs of herstart de app daarna.",
     codex_window_title: "Codex-gebruiksmonitor",

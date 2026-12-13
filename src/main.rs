@@ -1,15 +1,16 @@
 #![windows_subsystem = "windows"]
 
 mod app_server;
+mod claude_usage;
 mod codex_colors;
-mod codex_icon;
-mod codex_poll;
 mod diagnose;
 mod localization;
 mod models;
 mod native_interop;
 mod poller;
+mod provider_icon;
 mod quota_alerts;
+mod quota_poll;
 mod quota_refresh;
 mod quota_text;
 mod quota_tooltip;
