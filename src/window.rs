@@ -4456,7 +4456,10 @@ mod tests {
         let path = r"C:\Program Files\AI Usage Monitor\ai-usage-monitor.exe";
         assert!(startup_command_matches(&format!("\"{path}\""), path));
         assert!(startup_command_matches(path, path));
-        assert!(!startup_command_matches(r"C:\Other\ai-usage-monitor.exe", path));
+        assert!(!startup_command_matches(
+            r"C:\Other\ai-usage-monitor.exe",
+            path
+        ));
     }
 
     #[test]
