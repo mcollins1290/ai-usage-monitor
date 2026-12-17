@@ -231,15 +231,14 @@ const IDM_WINDOWS_STARTUP_SETTINGS: u16 = 130;
 
 const WM_DPICHANGED_MSG: u32 = 0x02E0;
 const WM_APP_TASKBARS_CHANGED: u32 = WM_APP + 6;
-const TRAY_ICON_UPDATE_REPOSITION_SUPPRESS_MS: u64 = 750;
-/// Longer than the suppression and the throttle of tray events.
-const TRAY_SETTLED_MS: u32 = 800;
+/// Explorer briefly shrinks the tray when an icon is updated. Following it only
+/// after it has been still this long keeps the widget from jumping.
+const TRAY_SETTLED_MS: u32 = 250;
 
 /// How often the watchdog thread polls for an explorer.exe restart (which
 /// recreates the taskbar and wipes our tray-icon registration).
 const TASKBAR_WATCH_INTERVAL_SECS: u64 = 2;
 
-static SUPPRESS_TRAY_REPOSITION_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Current system DPI (96 = 100% scaling, 144 = 150%, 192 = 200%, etc.)
 static CURRENT_DPI: AtomicU32 = AtomicU32::new(96);
@@ -2869,29 +2868,6 @@ fn update_display() -> bool {
     lock_state().as_mut().is_some_and(refresh_usage_texts)
 }
 
-fn suppress_tray_reposition_for(duration: Duration) {
-    let mut until = SUPPRESS_TRAY_REPOSITION_UNTIL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    *until = Some(Instant::now() + duration);
-}
-
-fn tray_reposition_is_suppressed() -> bool {
-    let now = Instant::now();
-    let mut until = SUPPRESS_TRAY_REPOSITION_UNTIL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-
-    match *until {
-        Some(deadline) if now < deadline => true,
-        Some(_) => {
-            *until = None;
-            false
-        }
-        None => false,
-    }
-}
-
 fn position_at_taskbar() {
     refresh_dpi();
     // Drop the app-state lock before any Win32 call that may synchronously
@@ -3024,8 +3000,6 @@ unsafe extern "system" fn on_tray_location_changed(
     _thread: u32,
     _time: u32,
 ) {
-    static LAST_REPOSITION: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-
     let widget = {
         let state = lock_state();
         state
@@ -3035,30 +3009,8 @@ unsafe extern "system" fn on_tray_location_changed(
     };
 
     if let Some(widget) = widget {
-        // Events skipped below may carry the final size, so position once more
-        // after the last one.
+        // Restarts the timer, so only the last of several changes counts.
         SetTimer(widget, TIMER_TRAY_SETTLED, TRAY_SETTLED_MS, None);
-        if tray_reposition_is_suppressed() {
-            return;
-        }
-
-        let should_reposition = {
-            let mut last = LAST_REPOSITION.lock().unwrap_or_else(|e| e.into_inner());
-            let now = std::time::Instant::now();
-            if last
-                .map(|t| now.duration_since(t).as_millis() > 500)
-                .unwrap_or(true)
-            {
-                *last = Some(now);
-                true
-            } else {
-                false
-            }
-        };
-        if should_reposition {
-            position_at_taskbar();
-            render_layered();
-        }
     }
 }
 
@@ -3195,9 +3147,6 @@ unsafe extern "system" fn wnd_proc(
             check_language_change();
             render_layered();
             schedule_countdown_timer();
-            suppress_tray_reposition_for(Duration::from_millis(
-                TRAY_ICON_UPDATE_REPOSITION_SUPPRESS_MS,
-            ));
             sync_tray_icons(hwnd);
             LRESULT(0)
         }
