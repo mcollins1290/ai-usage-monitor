@@ -239,7 +239,6 @@ const TRAY_SETTLED_MS: u32 = 250;
 /// recreates the taskbar and wipes our tray-icon registration).
 const TASKBAR_WATCH_INTERVAL_SECS: u64 = 2;
 
-
 /// Current system DPI (96 = 100% scaling, 144 = 150%, 192 = 200%, etc.)
 static CURRENT_DPI: AtomicU32 = AtomicU32::new(96);
 static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
