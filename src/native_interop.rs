@@ -24,6 +24,7 @@ pub const TIMER_POLL: usize = 1;
 pub const TIMER_COUNTDOWN: usize = 2;
 pub const TIMER_FRESHNESS: usize = 5;
 pub const TIMER_TASKBAR_RETRY: usize = 6;
+pub const TIMER_TRAY_SETTLED: usize = 7;
 
 // Custom messages
 pub const WM_APP: u32 = 0x8000;

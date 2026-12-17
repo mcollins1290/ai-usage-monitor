@@ -23,8 +23,8 @@ use crate::diagnose;
 use crate::localization::{self, LanguageId, Strings};
 use crate::models::{AppUsageData, Provider, QuotaDisplayMode};
 use crate::native_interop::{
-    self, Color, TIMER_COUNTDOWN, TIMER_FRESHNESS, TIMER_POLL, TIMER_TASKBAR_RETRY, WM_APP_TRAY,
-    WM_APP_USAGE_UPDATED,
+    self, Color, TIMER_COUNTDOWN, TIMER_FRESHNESS, TIMER_POLL, TIMER_TASKBAR_RETRY,
+    TIMER_TRAY_SETTLED, WM_APP_TRAY, WM_APP_USAGE_UPDATED,
 };
 use crate::pace;
 use crate::poller;
@@ -232,6 +232,8 @@ const IDM_WINDOWS_STARTUP_SETTINGS: u16 = 130;
 const WM_DPICHANGED_MSG: u32 = 0x02E0;
 const WM_APP_TASKBARS_CHANGED: u32 = WM_APP + 6;
 const TRAY_ICON_UPDATE_REPOSITION_SUPPRESS_MS: u64 = 750;
+/// Longer than the suppression and the throttle of tray events.
+const TRAY_SETTLED_MS: u32 = 800;
 
 /// How often the watchdog thread polls for an explorer.exe restart (which
 /// recreates the taskbar and wipes our tray-icon registration).
@@ -3024,16 +3026,18 @@ unsafe extern "system" fn on_tray_location_changed(
 ) {
     static LAST_REPOSITION: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
-    let is_tray = {
+    let widget = {
         let state = lock_state();
         state
             .as_ref()
-            .and_then(|s| s.tray_notify_hwnd)
-            .map(|h| h == hwnd)
-            .unwrap_or(false)
+            .filter(|s| s.tray_notify_hwnd == Some(hwnd))
+            .map(|s| s.hwnd.to_hwnd())
     };
 
-    if is_tray {
+    if let Some(widget) = widget {
+        // Events skipped below may carry the final size, so position once more
+        // after the last one.
+        SetTimer(widget, TIMER_TRAY_SETTLED, TRAY_SETTLED_MS, None);
         if tray_reposition_is_suppressed() {
             return;
         }
@@ -3168,8 +3172,15 @@ unsafe extern "system" fn wnd_proc(
                         diagnose::log("taskbar attached after startup retry");
                     }
                 }
+                TIMER_TRAY_SETTLED => {
+                    let _ = KillTimer(hwnd, TIMER_TRAY_SETTLED);
+                    position_at_taskbar();
+                    render_layered();
+                }
                 TIMER_FRESHNESS => {
                     let changed = update_display();
+                    // Catches any tray change that was not reported.
+                    position_at_taskbar();
                     render_layered();
                     if changed {
                         sync_tray_icons(hwnd);
