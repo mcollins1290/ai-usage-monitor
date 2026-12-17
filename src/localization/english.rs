@@ -97,6 +97,7 @@ pub(super) const STRINGS: Strings = Strings {
     text_size: "Text size",
     show_codex_logo: "Show Codex logo",
     show_period_labels: "Show quota period labels",
+    show_pace_marker: "Show pace marker",
     percentage_position: "Percentage position",
     percentage_outside_battery: "Outside battery",
     percentage_inside_battery: "Inside battery",

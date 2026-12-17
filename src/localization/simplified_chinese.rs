@@ -98,6 +98,7 @@ pub(super) const STRINGS: Strings = Strings {
     text_size: "文字大小",
     show_codex_logo: "显示 Codex 图标",
     show_period_labels: "显示额度周期标签",
+    show_pace_marker: "显示进度标记",
     percentage_position: "百分比位置",
     percentage_outside_battery: "电池外",
     percentage_inside_battery: "电池内",

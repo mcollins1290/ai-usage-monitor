@@ -269,6 +269,7 @@ pub struct Strings {
     pub text_size: &'static str,
     pub show_codex_logo: &'static str,
     pub show_period_labels: &'static str,
+    pub show_pace_marker: &'static str,
     pub percentage_position: &'static str,
     pub percentage_outside_battery: &'static str,
     pub percentage_inside_battery: &'static str,

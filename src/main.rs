@@ -7,6 +7,7 @@ mod diagnose;
 mod localization;
 mod models;
 mod native_interop;
+mod pace;
 mod poller;
 mod provider_icon;
 mod quota_alerts;

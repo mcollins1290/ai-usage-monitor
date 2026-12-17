@@ -97,6 +97,7 @@ pub(super) const STRINGS: Strings = Strings {
     text_size: "文字のサイズ",
     show_codex_logo: "Codex ロゴを表示",
     show_period_labels: "上限の期間ラベルを表示",
+    show_pace_marker: "ペースの目印を表示",
     percentage_position: "パーセント表示位置",
     percentage_outside_battery: "バッテリーの外側",
     percentage_inside_battery: "バッテリーの内側",

@@ -47,6 +47,8 @@ fn sample(
         service_visible: true,
         visible_rows: [true; 2],
         used: USED,
+        // One row is used faster than time passes, the other slower.
+        pace: [Some(0.12), Some(0.45)],
         text,
     }
 }
@@ -267,11 +269,25 @@ mod tests {
                 let bar = top + inset..top + inset + bar_height;
                 let accent = dib_rgb(appearance.bar_color(content.provider, values[column], dark));
                 let mut lit_pixels = 0;
+                let marker = content.pace[row].map(|elapsed| {
+                    let bar_row = RECT {
+                        left,
+                        top,
+                        right: left + bar_width,
+                        bottom: top + row_height,
+                    };
+                    let position = content.mode.percentage(elapsed * 100.0) / 100.0;
+                    let rect = pace_marker_rect(bar_row, position, appearance);
+                    assert!(rect.top >= top && rect.bottom <= top + row_height);
+                    rect.left..rect.right
+                });
                 for y in top..top + row_height {
                     for x in left..left + bar_width {
                         let color = pixel(x, y);
                         assert!(
-                            bar.contains(&y) || color == bg,
+                            bar.contains(&y)
+                                || color == bg
+                                || marker.as_ref().is_some_and(|marker| marker.contains(&x)),
                             "bar outside its vertical bounds in {}",
                             path.display()
                         );

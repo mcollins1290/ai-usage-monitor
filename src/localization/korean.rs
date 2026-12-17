@@ -97,6 +97,7 @@ pub(super) const STRINGS: Strings = Strings {
     text_size: "텍스트 크기",
     show_codex_logo: "Codex 로고 표시",
     show_period_labels: "한도 기간 라벨 표시",
+    show_pace_marker: "사용 속도 표시선 표시",
     percentage_position: "백분율 위치",
     percentage_outside_battery: "배터리 밖",
     percentage_inside_battery: "배터리 안",

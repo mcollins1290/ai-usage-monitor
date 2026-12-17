@@ -14,8 +14,11 @@ Open **Settings → Appearance** (Simplified Chinese: **设置 → 外观**) to 
 | **Text size** (`font_size`) | `"12"`, `"14"`, `"16"` | `"12"` | Steps down automatically (`16` → `14` → `12`) when the selected taskbar height cannot fit both rows cleanly. |
 | **Show Codex logo** (`hide_codex_logo`) | On / Off | On | Controls whether the Codex mark is shown before the quota column. |
 | **Show quota period labels** (`hide_period_labels`) | On / Off | On | Controls whether the `5h` / `7d` period labels are shown on the left edge of the widget. |
+| **Show pace marker** (`hide_pace_marker`) | On / Off | On | Draws a thin line where the bar would end if the quota were used evenly over its 5-hour or 7-day window. In **Remaining** mode, a bar that ends before the line is being used too fast; in **Used** mode, a bar that passes it is. Hidden while the figures are stale. |
 | **Percentage position** (`percent_inside_battery`) | Outside battery / Inside battery | Outside battery | Applies only when **Bar style** is set to **Battery**; placing percentages inside the battery significantly narrows multi-service layouts. |
 | **Reset time display** (`reset_time_display`) | `countdown`, `clock` | `countdown` | **Countdown** shows compact durations (`4h`, `6d`, `45s`); **Reset time** shows local clock timestamps (`20:04`, cross-day `11/23 00:30`, weekly `11/28`). Hovering a column always shows the full `YYYY-MM-DD HH:MM` timestamp. |
+
+Hovering also compares use with the time that has passed. Once 10% of a window has gone, it adds a straight-line forecast of when the quota runs out, based on the average rate so far. This uses figures the monitor already has and makes no extra requests.
 
 ## Color options
 

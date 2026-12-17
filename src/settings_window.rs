@@ -661,6 +661,11 @@ fn rows(page: Page, s: &AppState) -> Vec<Row> {
                     IDM_PERIOD_LABELS,
                     !a.hide_period_labels,
                 ),
+                check(
+                    strings.show_pace_marker,
+                    IDM_PACE_MARKER,
+                    !a.hide_pace_marker,
+                ),
                 Row::Choice {
                     label: strings.percentage_position.into(),
                     items: vec![

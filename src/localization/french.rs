@@ -97,6 +97,7 @@ pub(super) const STRINGS: Strings = Strings {
     text_size: "Taille du texte",
     show_codex_logo: "Afficher le logo Codex",
     show_period_labels: "Afficher les périodes de quota",
+    show_pace_marker: "Afficher le repère de rythme",
     percentage_position: "Position du pourcentage",
     percentage_outside_battery: "Hors de la batterie",
     percentage_inside_battery: "Dans la batterie",

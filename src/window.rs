@@ -26,6 +26,7 @@ use crate::native_interop::{
     self, Color, TIMER_COUNTDOWN, TIMER_FRESHNESS, TIMER_POLL, TIMER_TASKBAR_RETRY, WM_APP_TRAY,
     WM_APP_USAGE_UPDATED,
 };
+use crate::pace;
 use crate::poller;
 use crate::provider_icon;
 use crate::quota_poll;
@@ -172,6 +173,7 @@ const IDM_ANCHOR_LEFT: u16 = 34;
 const IDM_COMPATIBILITY_STATUS: u16 = 31;
 const IDM_COMPATIBILITY_IMPORT: u16 = 131;
 const IDM_COMPATIBILITY_REVOKE: u16 = 132;
+const IDM_PACE_MARKER: u16 = 133;
 const IDM_LANG_SYSTEM: u16 = 40;
 const IDM_LANG_ENGLISH: u16 = 41;
 const IDM_LANG_DUTCH: u16 = 42;
@@ -537,6 +539,7 @@ struct Appearance {
     single_color: SingleColor,
     hide_codex_logo: bool,
     hide_period_labels: bool,
+    hide_pace_marker: bool,
     percent_inside_battery: bool,
     reset_time_display: ResetTimeDisplay,
 }
@@ -2194,6 +2197,18 @@ fn update_quota_tooltips() {
                         text.push('\n');
                         text.push_str(&note);
                     }
+                    if let Some(observed) =
+                        service.history.last_success.filter(|_| !service.stale(now))
+                    {
+                        for (section, weekly) in [(&usage.session, false), (&usage.weekly, true)] {
+                            if let Some(line) =
+                                pace::describe(section, weekly, observed, now, s.language)
+                            {
+                                text.push('\n');
+                                text.push_str(&line);
+                            }
+                        }
+                    }
                 }
                 regions.push((
                     RECT {
@@ -2221,12 +2236,23 @@ struct WidgetContent<'a> {
     service_visible: bool,
     visible_rows: [bool; 2],
     used: [[f64; 1]; 2],
+    /// Fraction of each window that has passed, when it can be compared.
+    pace: [Option<f64>; 2],
     text: [[std::borrow::Cow<'a, str>; 1]; 2],
 }
 
 impl WidgetContent<'static> {
     fn from_state(s: &AppState) -> Self {
         let values = |text: &String| [text.clone().into()];
+        let now = SystemTime::now();
+        let service = &s.monitor.service;
+        let pace = match service.data.as_ref().filter(|_| !service.stale(now)) {
+            Some(usage) => [
+                pace::elapsed(&usage.session, false, now),
+                pace::elapsed(&usage.weekly, true, now),
+            ],
+            None => [None; 2],
+        };
         Self {
             system_dark: s.is_dark,
             appearance: s.appearance,
@@ -2236,6 +2262,7 @@ impl WidgetContent<'static> {
             service_visible: s.show_codex,
             visible_rows: [s.show_session_window, s.show_weekly_window],
             used: [[s.session_percent], [s.weekly_percent]],
+            pace,
             text: [values(&s.session_text), values(&s.weekly_text)],
         }
     }
@@ -2381,6 +2408,7 @@ fn paint_content(hdc: HDC, width: i32, height: i32, content: &WidgetContent<'_>)
         service_visible,
         visible_rows,
         used,
+        pace,
         ref text,
     } = *content;
     let rows = visible_rows
@@ -2514,6 +2542,18 @@ fn paint_content(hdc: HDC, width: i32, height: i32, content: &WidgetContent<'_>)
                     is_dark,
                     appearance,
                 );
+                let pace = pace[row].filter(|_| !appearance.hide_pace_marker);
+                if let Some(elapsed) = pace.filter(|_| text[row][0].contains('%')) {
+                    let bar_row = RECT {
+                        left: model_x,
+                        top: row_y,
+                        right: model_x + bar_width,
+                        bottom: row_y + row_height,
+                    };
+                    let position = mode.percentage(elapsed * 100.0) / 100.0;
+                    let marker = pace_marker_rect(bar_row, position, appearance);
+                    draw_pace_marker(hdc, marker, &bg, is_dark, appearance);
+                }
             }
             row_y += row_height + row_gap;
         }
@@ -3509,6 +3549,7 @@ unsafe extern "system" fn wnd_proc(
                 | IDM_SINGLE_COLOR_FIRST..=IDM_SINGLE_COLOR_LAST
                 | IDM_PROVIDER_LOGOS
                 | IDM_PERIOD_LABELS
+                | IDM_PACE_MARKER
                 | IDM_PERCENT_OUTSIDE_BATTERY
                 | IDM_PERCENT_INSIDE_BATTERY
                 | IDM_RESET_COUNTDOWN
@@ -3527,6 +3568,9 @@ unsafe extern "system" fn wnd_proc(
                                 IDM_PERIOD_LABELS => {
                                     s.appearance.hide_period_labels =
                                         !s.appearance.hide_period_labels;
+                                }
+                                IDM_PACE_MARKER => {
+                                    s.appearance.hide_pace_marker = !s.appearance.hide_pace_marker
                                 }
                                 IDM_PERCENT_OUTSIDE_BATTERY | IDM_PERCENT_INSIDE_BATTERY => {
                                     s.appearance.percent_inside_battery =
@@ -3998,6 +4042,78 @@ fn drawn_bar_height(appearance: Appearance, row_height: i32) -> i32 {
     height.min((row_height - sc(2)).max(1))
 }
 
+/// Where even use of the window would put the end of the bar's fill.
+fn pace_marker_rect(row: RECT, position: f64, appearance: Appearance) -> RECT {
+    let position = position.clamp(0.0, 1.0);
+    let width = row.right - row.left;
+    let offset = match appearance.bar_style {
+        BarStyle::Segmented => {
+            let count = row_bar_segment_count();
+            let segment = segment_width(count);
+            let filled = position * f64::from(count);
+            let index = (filled as i32).min(count - 1);
+            f64::from(index * (segment + sc(SEGMENT_GAP)))
+                + (filled - f64::from(index)) * f64::from(segment)
+        }
+        // The fill starts inside the outline and stops before the terminal.
+        BarStyle::Battery => {
+            let inset = 2 * sc(1);
+            f64::from(inset) + position * f64::from(width - sc(3) - 2 * inset)
+        }
+        BarStyle::Continuous | BarStyle::Dots => position * f64::from(width),
+    };
+    let marker = sc(2);
+    let left = (row.left + (offset - f64::from(marker) / 2.0).round() as i32)
+        .clamp(row.left, row.right - marker);
+    let row_height = row.bottom - row.top;
+    let height = (drawn_bar_height(appearance, row_height) + 2 * sc(2)).min(row_height);
+    let top = row.top + (row_height - height) / 2;
+    RECT {
+        left,
+        top,
+        right: left + marker,
+        bottom: top + height,
+    }
+}
+
+fn draw_pace_marker(hdc: HDC, marker: RECT, gap: &Color, dark: bool, appearance: Appearance) {
+    let fill = |rect: RECT, color: &Color| unsafe {
+        let brush = CreateSolidBrush(COLORREF(color.to_colorref()));
+        FillRect(hdc, &rect, brush);
+        let _ = DeleteObject(brush);
+    };
+    let color = Color::from_hex(if dark { "#FFFFFF" } else { "#101820" });
+    if appearance.shows_percent_in_battery() {
+        // Ticks at the edges leave the percentage readable.
+        let tick = sc(4);
+        fill(
+            RECT {
+                bottom: marker.top + tick,
+                ..marker
+            },
+            &color,
+        );
+        fill(
+            RECT {
+                top: marker.bottom - tick,
+                ..marker
+            },
+            &color,
+        );
+        return;
+    }
+    // A gap on each side separates the marker from any bar colour.
+    fill(
+        RECT {
+            left: marker.left - sc(1),
+            right: marker.right + sc(1),
+            ..marker
+        },
+        gap,
+    );
+    fill(marker, &color);
+}
+
 fn bar_dot_count(width: i32, diameter: i32, segment_count: i32) -> i32 {
     let gap = sc(1);
     ((width + gap) / (diameter + gap)).clamp(2, segment_count)
@@ -4249,6 +4365,38 @@ mod tests {
     fn widget_stays_anchored_to_the_bottom_of_the_taskbar() {
         assert_eq!(compute_anchor_y(100, 48, 32), 116);
         assert_eq!(compute_anchor_y(100, 48, 64), 100);
+    }
+
+    #[test]
+    fn pace_marker_stays_on_the_bar_and_follows_the_fill() {
+        for bar_style in [
+            BarStyle::Continuous,
+            BarStyle::Segmented,
+            BarStyle::Dots,
+            BarStyle::Battery,
+        ] {
+            let appearance = Appearance {
+                bar_style,
+                ..Appearance::default()
+            };
+            let width = usage_bar_width(row_bar_segment_count(), appearance);
+            let row = RECT {
+                left: 50,
+                top: 10,
+                right: 50 + width,
+                bottom: 10 + appearance.row_height(),
+            };
+            let mut previous = row.left;
+            for step in 0..=20 {
+                let marker = pace_marker_rect(row, f64::from(step) / 20.0, appearance);
+                assert!(marker.left >= previous && marker.right <= row.right);
+                assert!(marker.top >= row.top && marker.bottom <= row.bottom);
+                previous = marker.left;
+            }
+            let middle = pace_marker_rect(row, 0.5, appearance);
+            let center = (middle.left + middle.right) / 2;
+            assert!((center - (row.left + row.right) / 2).abs() <= sc(3));
+        }
     }
 
     #[test]
