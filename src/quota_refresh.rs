@@ -179,11 +179,11 @@ impl History {
             format!("{} min", interval_ms / 60_000)
         };
         let mut result = if chinese {
-            format!(
-                "数字表示剩余额度。\n上次成功更新：{time}（{age} 分钟前）\n当前刷新间隔：{cadence}。"
-            )
+            format!("上次成功更新：{time}（{age} 分钟前）\n当前刷新间隔：{cadence}。")
         } else {
-            format!("Numbers indicate quota used.\nLast successful update: {time} ({age} min ago)\nCurrent refresh interval: {cadence}.")
+            format!(
+                "Last successful update: {time} ({age} min ago)\nCurrent refresh interval: {cadence}."
+            )
         };
         if !last_poll_ok {
             result.push_str(if chinese {

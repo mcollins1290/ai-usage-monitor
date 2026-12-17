@@ -2152,6 +2152,15 @@ pub fn run() {
     }
 }
 
+fn display_mode_note(mode: QuotaDisplayMode, chinese: bool) -> &'static str {
+    match (mode, chinese) {
+        (QuotaDisplayMode::Used, false) => "The widget shows quota used.",
+        (QuotaDisplayMode::Remaining, false) => "The widget shows quota remaining.",
+        (QuotaDisplayMode::Used, true) => "数字表示已用额度。",
+        (QuotaDisplayMode::Remaining, true) => "数字表示剩余额度。",
+    }
+}
+
 fn update_quota_tooltips() {
     let (hwnd, regions) = {
         let state = lock_state();
@@ -2170,7 +2179,8 @@ fn update_quota_tooltips() {
                 let service = &s.monitor.service;
                 let now = SystemTime::now();
                 let description = service.description(now, Instant::now(), chinese);
-                let mut text = format!("{name}\n{description}");
+                let meaning = display_mode_note(s.quota_display_mode, chinese);
+                let mut text = format!("{name}\n{meaning}\n{description}");
                 if service.error.is_some() && session == "!" {
                     text.push_str(if chinese {
                         "\n本服务本次未返回额度。"
